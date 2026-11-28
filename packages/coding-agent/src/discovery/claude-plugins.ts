@@ -200,7 +200,8 @@ async function resolvePluginDir(root: ClaudePluginRoot, options: ResolvePluginDi
 
 	const outsideFallbackWarning = `[claude-plugins] Ignoring ${options.fallback} directory outside plugin root for ${root.id}`;
 	if (configured.length === 0) {
-		if (await isWithinPluginRoot(root.path, fallbackDir)) return { dirs: [fallbackDir], declared: false, warnings: [] };
+		if (await isWithinPluginRoot(root.path, fallbackDir))
+			return { dirs: [fallbackDir], declared: false, warnings: [] };
 		return { dirs: [], declared: false, warnings: [outsideFallbackWarning] };
 	}
 
@@ -286,6 +287,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 					providerId: PROVIDER_ID,
 					level: root.scope,
 					includeSelf: true,
+					isWithinRoot: skillPath => isWithinPluginRoot(root.path, skillPath),
 					origin: root.origin,
 					pluginName: root.plugin,
 				});
