@@ -135,6 +135,7 @@
 
 ### Fixed
 
+- Read-only bash commands that only quote rm text, such as `grep 'rm -rf /' docs`, are no longer refused as critical deletes ([#20426](https://github.com/can1357/oh-my-pi/pull/20426) by [@JamieJ5926](https://github.com/JamieJ5926)); quoted root deletes such as `rm -rf "/"` are refused now
 - `ask` forms now show controls wrapped by a `<label for>` that names them ([#20945](https://github.com/can1357/oh-my-pi/issues/20945)).
 - `/restart` and a fresh launch no longer show the new screen below the previous output for a frame before clearing it
 - Long turns in `/rewind` and `/copy` no longer jump between their top and bottom when the selector redraws ([#20964](https://github.com/can1357/oh-my-pi/issues/20964)).
