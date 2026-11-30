@@ -445,7 +445,7 @@ export async function scanSkillsFromDir(
 		if (options.pluginRoot === undefined) return fs.existsSync(skillPath) ? skillPath : null;
 		const real = await resolveWithinPluginRoot(options.pluginRoot, skillPath);
 		if (real === null && fs.existsSync(skillPath)) {
-			warnings.push(`Skipping skill at ${skillPath}: SKILL.md does not resolve inside plugin root`);
+			warnings.push(`Skipping skill at ${skillPath}: SKILL.md resolves outside plugin root`);
 		}
 		return real;
 	};
