@@ -293,15 +293,15 @@ const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 
 /** An rm command word, as text. */
 const RM_COMMAND_TEXT = /\brm(?![\w-])/i;
-/** A recursive or force flag, as text, after a space, a quote or `=`. */
-const RM_FLAG_TEXT = new RegExp(String.raw`(?:^|[\s"'=])(?:${RM_RECURSIVE_OR_FORCE_OPTION})(?![\w-])`, "iu");
+/** A recursive or force flag, as text, after a space, a quote, an escape or `=`. */
+const RM_FLAG_TEXT = new RegExp(String.raw`(?:^|[\s"'=\\])(?:${RM_RECURSIVE_OR_FORCE_OPTION})(?![\w-])`, "iu");
 /**
  * A word the rm scanner cannot read as literal text: a variable, `$'...'` or a command substitution, a backtick,
  * a brace, a redirection, a backslash-newline, a tilde-user form, or a wrapper that could run rm. On a line with
  * an rm and a recursive or force flag, one of these makes the gate prompt.
  */
 const UNREADABLE_RM_WORD = new RegExp(
-	String.raw`[$\x60{}<>]|\\\n|~[A-Za-z_]|(?:^|[\s;&|()])(?:${[...SHELL_LINE_COMMANDS].join("|")})(?=[\s;&|()]|$)`,
+	String.raw`[$\x60{}<>]|\\\n|~[A-Za-z_]|(?:^|[\s;&|()/])(?:${[...SHELL_LINE_COMMANDS].join("|")})(?=[\s;&|()]|$)`,
 	"iu",
 );
 
@@ -406,11 +406,21 @@ function isJudgedSimpleCommand(words: readonly string[]): boolean {
 }
 
 /**
- * Whether a bash command's raw text fails closed: an rm with a recursive or force flag, and a word the rm scanner
- * cannot read (see UNREADABLE_RM_WORD). The gate prompts for it rather than guessing at the words.
+ * Whether a bash command fails closed: it has a word the rm scanner cannot read (see UNREADABLE_RM_WORD), and an rm
+ * with a recursive or force flag. The words are read as the shell reads them, with quotes and escapes removed, so
+ * `r"m"` and `r\m` name rm; a command word that is unreadable (`$X`) may be rm, so it counts as one. The gate
+ * prompts for it rather than guessing at the words.
  */
 function isUnreadableRemoval(raw: string): boolean {
-	return RM_COMMAND_TEXT.test(raw) && RM_FLAG_TEXT.test(raw) && UNREADABLE_RM_WORD.test(raw);
+	if (!UNREADABLE_RM_WORD.test(raw)) return false;
+	const segments = tokenizeShellSegments(joinBashLineContinuations(raw));
+	const words = segments.flat();
+	const flagged = RM_FLAG_TEXT.test(raw) || words.some(word => RM_FLAG_TEXT.test(word));
+	const mayRunRm =
+		RM_COMMAND_TEXT.test(raw) ||
+		words.some(word => RM_COMMAND_TEXT.test(word)) ||
+		segments.some(([name = ""]) => /[$`]/.test(name));
+	return flagged && mayRunRm;
 }
 
 /** Whether a line matches a critical pattern on its text, or runs a critical rm. */
