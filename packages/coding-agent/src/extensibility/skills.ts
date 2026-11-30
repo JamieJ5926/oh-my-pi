@@ -29,6 +29,7 @@ import {
 import { allowsSkillTokens, SKILL_TOKEN_RE } from "./skill-tokens";
 import autoloadTemplate from "../prompts/skills/autoload.md" with { type: "text" };
 import userInvocationTemplate from "../prompts/skills/user-invocation.md" with { type: "text" };
+import { resolveContainedPath } from "../discovery/contained-path";
 import { SKILLSHARE_PROVIDER_ID } from "../discovery/skillshare";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import type { SkillPromptDetails } from "../session/messages";
@@ -857,9 +858,21 @@ export type SkillInvocationKind = "user" | "autoload";
 export type SkillPromptInput = Pick<ParsedSkillInvocation, "args"> & Partial<Pick<ParsedSkillInvocation, "prompt">>;
 
 /** Read a skill's instruction body before rendering user-provided arguments. */
-export async function loadSkillPromptBody(skill: Pick<Skill, "filePath" | "readPath" | "pluginRoot">): Promise<string> {
+export async function loadSkillPromptBody(
+	skill: Pick<Skill, "filePath" | "readPath" | "pluginRoot" | "containRoot">,
+): Promise<string> {
 	const readPath = skill.readPath ?? skill.filePath;
-	const content = await Bun.file(readPath).text();
+	// Discovery checked the file, but it may have been swapped for a link since: a plugin skill re-checks
+	// containment against its plugin root before reading. A missing file is read as before and fails there.
+	let target = readPath;
+	if (skill.containRoot !== undefined) {
+		const contained = await resolveContainedPath(skill.containRoot, readPath);
+		if (contained.status === "outside") {
+			throw new Error(`Skill file resolves outside plugin root: ${readPath}`);
+		}
+		if (contained.status === "ok") target = contained.realPath;
+	}
+	const content = await Bun.file(target).text();
 	// Only the body is used: keep HTML comments (`repair: false`) and leave YAML
 	// diagnostics to the loader, which already parsed this frontmatter.
 	let body = parseFrontmatter(content, { source: readPath, repair: false, level: "off" }).body.trim();

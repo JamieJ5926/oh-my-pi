@@ -256,11 +256,13 @@ async function pathExists(p: string): Promise<boolean> {
 	}
 }
 
-function withPluginRoot(result: LoadResult<Skill>, pluginRoot: string): LoadResult<Skill> {
+function withPluginRoot(result: LoadResult<Skill>, pluginRoot: string, containRoot: string): LoadResult<Skill> {
 	return {
 		items: result.items.map(item => ({
 			...item,
 			content: substitutePluginRoot(item.content, pluginRoot),
+			// Reads of the skill's files re-check containment against the real plugin root (see loadSkillPromptBody).
+			containRoot,
 			// Forward the install path so read-time body rendering
 			// (`skill://` reads, `/skill:` expansion) can substitute too.
 			_source: { ...item._source, pluginRoot },
@@ -276,6 +278,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	warnings.push(...rootWarnings);
 	const results = await Promise.all(
 		roots.map(async root => {
+			const containRoot = (await realpathIfExists(root.path)) ?? root.path;
 			const marketplaceRootManifest = await readMarketplaceRootManifest(root);
 			const {
 				dirs: skillsDirs,
@@ -304,7 +307,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 					pluginName: root.plugin,
 				});
 				return {
-					scanResults: [withPluginRoot(rootResult, root.path)],
+					scanResults: [withPluginRoot(rootResult, root.path, containRoot)],
 					resolveWarnings,
 				};
 			}
@@ -324,7 +327,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 			// Claude Code parity: `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}`
 			// resolve in skill Markdown bodies (#20165) — substitute the plugin
 			// install path when the content is loaded, not in bash.
-			return { scanResults: scanResults.map(result => withPluginRoot(result, root.path)), resolveWarnings };
+			return { scanResults: scanResults.map(result => withPluginRoot(result, root.path, containRoot)), resolveWarnings };
 		}),
 	);
 	for (const { scanResults, resolveWarnings } of results) {
