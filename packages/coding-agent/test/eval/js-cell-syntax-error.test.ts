@@ -58,12 +58,16 @@ describe("cell syntax error position", () => {
 		[
 			"a slash after an if header before a backtick",
 			"if (ok) /`/.test(s);\nconst t = `x`;\nconst b = ;",
-			"Unexpected token (line 3, column 11)\n1 | if (ok) /`/.test(s);\n2 | const t = `x`;\n3 | const b = ;\n  | " + " ".repeat(10) + "^",
+			"Unexpected token (line 3, column 11)\n1 | if (ok) /`/.test(s);\n2 | const t = `x`;\n3 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^",
 		],
 		[
 			"two raw backticks, the first one closing the template",
 			"const s = `a\nx=`b` and `c`;\nconst b = ;",
-			"Unterminated template. (line 2, column 14)\n1 | const s = `a\n2 | x=`b` and `c`;\n  | " + " ".repeat(13) + "^\nThe backtick at line 2, column 3 closes the template literal before it; escape a backtick inside the template as \\`.",
+			"Unterminated template. (line 2, column 14)\n1 | const s = `a\n2 | x=`b` and `c`;\n  | " +
+				" ".repeat(13) +
+				"^\nThe backtick at line 2, column 3 closes the template literal before it; escape a backtick inside the template as \\`.",
 		],
 		["an error Babel recovers from", "break;", "Unsyntactic break. (line 1, column 1)\n1 | break;\n  | ^"],
 		// `汉` takes two terminal columns, so the caret pad is "const " (6) + 2 + " = " (3) = 11 spaces.
