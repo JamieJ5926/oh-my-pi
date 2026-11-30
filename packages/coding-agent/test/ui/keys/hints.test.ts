@@ -14,8 +14,9 @@ import {
 	keyHintSpans,
 } from "@oh-my-pi/pi-coding-agent/ui/keys/hints";
 import type { SymbolPreset } from "@oh-my-pi/pi-tui/theme/schema";
-import { loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
+import { builtinThemes, loadThemeSync } from "@oh-my-pi/pi-tui/theme/loader";
 import { currentTheme, setCurrentTheme } from "@oh-my-pi/pi-tui/theme/runtime";
+import { createTheme } from "@oh-my-pi/pi-tui/theme/theme";
 
 const original = currentTheme();
 const usePreset = (preset: SymbolPreset): void => setCurrentTheme(loadThemeSync("dark", { symbolPreset: preset }));
@@ -132,6 +133,15 @@ describe("formatKeyHint with keycap glyphs", () => {
 		expect(formatTooltipKey("escape")).toBe("esc");
 		expect(formatTooltipDoubleTap("left")).toBe("←←");
 		expect(formatTooltipDoubleTap("tab")).toBe("⇥⇥");
+	});
+
+	it("draws a key hint from the active theme's symbols.overrides", () => {
+		setKeyHintPlatform("linux");
+		const json = builtinThemes().dark!;
+		setCurrentTheme(
+			createTheme({ ...json, symbols: { preset: "nerd", overrides: { "key.esc": "⎋ " } } }),
+		);
+		expect(formatKeyHint("escape")).toBe("⎋ ");
 	});
 
 	it("splits chords into kbd keycaps", () => {
