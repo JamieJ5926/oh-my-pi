@@ -1566,4 +1566,50 @@ mod tests {
 				.any(|s| s == "git push --force origin main")
 		);
 	}
+
+	fn words(items: &[&str]) -> Vec<String> {
+		items.iter().map(|s| (*s).to_owned()).collect()
+	}
+
+	fn tree_argv(res: &BashApprovalAnalysis) -> Vec<Vec<String>> {
+		res.tree_commands.iter().map(|c| c.argv.clone()).collect()
+	}
+
+	#[test]
+	fn tree_commands_read_every_simple_command() {
+		let b1 = analyze_approval("echo $'it\\'s'; rm -rf /", ApprovalDialect::Bash);
+		assert!(b1.valid && b1.tree_complete);
+		assert_eq!(tree_argv(&b1), vec![words(&["echo", "it's"]), words(&["rm", "-rf", "/"])]);
+		assert_eq!(b1.tree_commands.iter().map(|c| c.literal).collect::<Vec<_>>(), [false, true]);
+
+		let b2 = analyze_approval("echo a\\ #b; rm -rf /", ApprovalDialect::Bash);
+		assert!(b2.valid && b2.tree_complete);
+		assert_eq!(tree_argv(&b2), vec![words(&["echo", "a #b"]), words(&["rm", "-rf", "/"])]);
+		assert!(b2.tree_commands.iter().all(|c| c.literal));
+
+		let compound = analyze_approval("a | b && (c; d) || { e; }", ApprovalDialect::Bash);
+		assert!(compound.tree_complete);
+		assert_eq!(
+			tree_argv(&compound),
+			vec![words(&["a"]), words(&["b"]), words(&["c"]), words(&["d"]), words(&["e"])]
+		);
+		assert!(compound.tree_commands.iter().all(|c| c.literal));
+
+		let subst = analyze_approval("echo $(rm -rf /tmp/a)", ApprovalDialect::Bash);
+		assert!(subst.tree_complete);
+		assert!(subst.tree_commands.iter().any(|c| c.argv == words(&["rm", "-rf", "/tmp/a"]) && c.literal));
+		assert!(subst.tree_commands.iter().any(|c| c.argv.first().map(String::as_str) == Some("echo") && !c.literal));
+
+		let heredoc = analyze_approval("cat <<E\n$(rm -rf /tmp/h)\nE", ApprovalDialect::Bash);
+		assert!(heredoc.tree_complete);
+		assert!(heredoc.tree_commands.iter().any(|c| c.argv == words(&["rm", "-rf", "/tmp/h"])));
+
+		let branch = analyze_approval("if true; then rm -rf /tmp/b; fi", ApprovalDialect::Bash);
+		assert!(branch.tree_complete);
+		assert_eq!(tree_argv(&branch), vec![words(&["true"]), words(&["rm", "-rf", "/tmp/b"])]);
+
+		let unterminated = analyze_approval("echo 'abc", ApprovalDialect::Bash);
+		assert!(!unterminated.valid && !unterminated.tree_complete);
+		assert!(unterminated.tree_commands.is_empty());
+	}
 }
