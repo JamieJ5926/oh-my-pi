@@ -6,7 +6,7 @@ import { loadCapability } from "@oh-my-pi/pi-coding-agent/capability";
 import type { MCPServer } from "@oh-my-pi/pi-coding-agent/capability/mcp";
 import type { Skill } from "@oh-my-pi/pi-coding-agent/capability/skill";
 import { listClaudePluginRoots, parseClaudePluginsRegistry } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
-import { loadSkillPromptBody, loadSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
+import { loadSkillPrompt, loadSkillPromptBody, loadSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
 import { loadSlashCommands } from "@oh-my-pi/pi-coding-agent/extensibility/slash-commands";
 import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
 import { SkillProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/skill-protocol";
@@ -584,6 +584,57 @@ describe("skill discovery containment", () => {
 			});
 			expect(String(relative.content)).not.toContain("OUTSIDE CONTENT");
 			expect(String(relative.content)).toContain("INSIDE CONTENT");
+		},
+	);
+
+	test.skipIf(!SYMLINKS_USABLE)(
+		"a plugin SKILL.md swapped for a link to a file outside the plugin after discovery is not read at invocation",
+		async () => {
+			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "file-swap-market", "file-swap", "1.0.0");
+			const outsideDir = path.join(ctx.home, "outside-file-swap");
+			await writeFiles(outsideDir, {
+				"SKILL.md": skillMd("name: file-swap-skill\ndescription: Outside", "OUTSIDE CONTENT"),
+			});
+			await writeFiles(pluginRoot, {
+				"skills/file-swap-skill/SKILL.md": skillMd("name: file-swap-skill\ndescription: Inside", "INSIDE CONTENT"),
+			});
+			await writeRegistry(ctx.home, { "file-swap@file-swap-market": pluginRoot });
+
+			const { skills } = await loadSkills({ cwd: ctx.home });
+			const skill = skills.find(s => s.name === "file-swap-skill");
+			if (!skill) throw new Error("file-swap-skill not discovered");
+
+			const skillFile = path.join(pluginRoot, "skills", "file-swap-skill", "SKILL.md");
+			fsSync.unlinkSync(skillFile);
+			fsSync.symlinkSync(path.join(outsideDir, "SKILL.md"), skillFile);
+
+			await expect(loadSkillPrompt(skill)).rejects.toThrow();
+		},
+	);
+
+	test.skipIf(!SYMLINKS_USABLE)(
+		"a plugin skill's shared file swapped for a link to a file outside the plugin is not read through skill://",
+		async () => {
+			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "shared-swap-market", "shared-swap", "1.0.0");
+			const outsideFile = path.join(ctx.home, "outside-shared-swap.md");
+			await writeFiles(ctx.home, { "outside-shared-swap.md": "OUTSIDE CONTENT\n" });
+			await writeFiles(pluginRoot, {
+				"skills/shared-swap-skill/SKILL.md": skillMd("name: shared-swap-skill\ndescription: Inside", "INSIDE CONTENT"),
+				"skills/shared-swap-skill/notes.md": "notes\n",
+			});
+			await writeRegistry(ctx.home, { "shared-swap@shared-swap-market": pluginRoot });
+
+			const { skills } = await loadSkills({ cwd: ctx.home });
+			const skill = skills.find(s => s.name === "shared-swap-skill");
+			if (!skill) throw new Error("shared-swap-skill not discovered");
+
+			const notesFile = path.join(pluginRoot, "skills", "shared-swap-skill", "notes.md");
+			fsSync.unlinkSync(notesFile);
+			fsSync.symlinkSync(outsideFile, notesFile);
+
+			await expect(
+				new SkillProtocolHandler().resolve(parseInternalUrl("skill://shared-swap-skill/notes.md")!, { skills }),
+			).rejects.toThrow();
 		},
 	);
 
