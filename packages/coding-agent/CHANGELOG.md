@@ -43,7 +43,7 @@
 
 ### Fixed
 
-- A Claude plugin skill whose `SKILL.md` or shared file is swapped for a link to a file outside the plugin after discovery no longer loads that outside file ([#20405](https://github.com/can1357/oh-my-pi/pull/20405) by [@JamieJ5926](https://github.com/JamieJ5926)).
+- A Claude plugin or OMP extension package skill whose `SKILL.md` is swapped for a link to a file outside its package after discovery is no longer read from outside it by the skill prompt or `skill://` ([#20405](https://github.com/can1357/oh-my-pi/pull/20405) by [@JamieJ5926](https://github.com/JamieJ5926)).
 - In Tern on a phone, which shows no tray, All agents opens the agent hub again.
 - The model picker's chart places each model at the Int and speed of the row its point selects, so another provider's stale score no longer shows a higher Int than that row.
 - The `browser.freezeOnTurnEnd` description and the browser docs no longer claim idle WebKit tabs draw nothing: they keep animating until closed or reaped by `browser.idleCloseSec` ([#21098](https://github.com/can1357/oh-my-pi/issues/21098)).
