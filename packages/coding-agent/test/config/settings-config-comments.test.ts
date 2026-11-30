@@ -174,6 +174,12 @@ describe("reconcileYamlConfig keeps the text the user wrote", () => {
 		expect(text).toBe("# top\nlist:\n    - a\n    - c\nnested:\n    deep: 1  # keep\n");
 	});
 
+	it("keeps a byte-order mark out of the indentation of a key appended after it", () => {
+		const text = reconcileYamlConfig("\uFEFFa: 1\nb: 2\n", { a: 1, b: 2, c: 3 });
+
+		expect(YAML.parse(text)).toEqual({ a: 1, b: 2, c: 3 });
+	});
+
 	it("keeps the comments of a file with a duplicate key when another key is changed", () => {
 		const text = reconcileYamlConfig("a: 1\na: 2\nb: 3  # c\n", { a: 9, b: 3 });
 
