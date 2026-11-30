@@ -403,6 +403,8 @@ describe("bash critical patterns", () => {
 				"echo 'rm -rf /' > .git/hooks/pre-commit && git commit -m x",
 				"{ echo rm -rf / ; } > .git/hooks/pre-commit && git commit -m x",
 				"$(echo r)m -rf /",
+				"/bin/r[m] -rf /",
+				"/bin/s[h] -c 'id'",
 				"eval $'\\x72m' -rf /",
 				"$'\\x73udo' rm x",
 			],
@@ -755,7 +757,7 @@ describe("bash reinterpretable flags and quoting", () => {
 		["git submodule --quiet foreach 'id'", "git filter-branch --tree-filter 'id' HEAD"],
 		["git grep -nOecho foo", "git fetch --upload-pa=/tmp/evil origin", "git instaweb --httpd=/tmp/evil"],
 		// shell and interpreter code flags
-		["sh -c 'id'", "bash -lc 'echo hi'", 'bash -c"ls -la; id"', "/bin/s[h] -c 'id'", "xargs sh -c"],
+		["sh -c 'id'", "bash -lc 'echo hi'", 'bash -c"ls -la; id"', "xargs sh -c"],
 		["bash -euo pipefail -c 'id'", "bash -O extglob -c 'id'", "pwsh -co 'id'", "powershell 'id'"],
 		["python3 -c 'import os'", "node -e 'process.exit(1)'", 'node -e"1-1"', "bun -e '1+1'"],
 		['php -r"echo 1-1;"', "python3 -uW ignore -c 'import os'", "ruby -W -e 'system(1)'"],
