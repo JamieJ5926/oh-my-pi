@@ -1,4 +1,8 @@
 import { describe, expect, it, spyOn } from "bun:test";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AgentTool, ToolApproval } from "@oh-my-pi/pi-agent-core";
 import { customToolToDefinition } from "@oh-my-pi/pi-coding-agent/sdk";
 import {
@@ -1136,4 +1140,106 @@ describe("canToolAllowAvoidPrompt", () => {
 	] satisfies [Overrides, boolean][])("settings %j → %p", (overrides, expected) => {
 		expect(canToolAllowAvoidPrompt("bash", "exec", { settings: Settings.isolated(overrides) })).toBe(expected);
 	});
+});
+
+const RM_GRAMMAR_CONCURRENCY = 16;
+/** A stub rm on PATH: it appends its argv to the program's marker file and deletes nothing. */
+const RM_STUB_SCRIPT = [
+	"#!/bin/sh",
+	"printf rm >> \"$OMP_RM_MARKER\"",
+	"for a in \"$@\"; do printf \" [%s]\" \"$a\" >> \"$OMP_RM_MARKER\"; done",
+	"echo >> \"$OMP_RM_MARKER\"",
+].join("\n") + "\n";
+
+/**
+ * Surface forms of a bash word whose value is `value`: bare, single-quoted, double-quoted, `$'..'`, backslash-escaped,
+ * and, for a value with a space, the space alone escaped (so a `#` after it is not a comment).
+ */
+function bashWordForms(value: string): string[] {
+	const forms = new Set<string>();
+	if (/^[\w./#-]+$/.test(value)) forms.add(value);
+	if (!value.includes("'")) forms.add(`'${value}'`);
+	if (!/["$`\\]/.test(value)) forms.add(`"${value}"`);
+	forms.add(`$'${value.replace(/[\\']/g, "\\$&")}'`);
+	forms.add(value.replace(/\W/g, c => `\\${c}`));
+	if (value.includes(" ")) forms.add(value.replace(/ /g, "\\ "));
+	return [...forms];
+}
+
+/**
+ * The rm grammar: a critical rm (`rm -rf /`, each word in every surface form) alone, in `( )` or `{ }`, as the body of
+ * a here-document run by `sh`, and joined with an echo of a tricky word by each separator, in either order.
+ */
+function rmGrammarPrograms(): string[] {
+	const rmCommands: string[] = [];
+	for (const name of bashWordForms("rm"))
+		for (const flag of bashWordForms("-rf"))
+			for (const target of bashWordForms("/")) rmCommands.push(`${name} ${flag} ${target}`);
+	const echoCommands: string[] = [];
+	for (const value of ["a #b", "it's", "a#b"]) {
+		for (const arg of bashWordForms(value)) echoCommands.push(`echo ${arg}`);
+	}
+	const separators = ["; ", " && ", " || ", " | ", "\n"];
+	const programs: string[] = [];
+	for (const rm of rmCommands) {
+		programs.push(rm, `( ${rm} )`, `{ ${rm}; }`, `cat <<E | sh\n${rm}\nE`, `cat <<'E' | sh\n${rm}\nE`);
+		for (const separator of separators) {
+			for (const echo of echoCommands) programs.push(`${rm}${separator}${echo}`, `${echo}${separator}${rm}`);
+		}
+	}
+	return programs;
+}
+
+function runBash(program: string, env: NodeJS.ProcessEnv): Promise<void> {
+	return new Promise((resolve, reject) => {
+		const child = spawn("bash", ["-c", program], { env, stdio: "ignore" });
+		child.on("error", reject);
+		child.on("close", () => resolve());
+	});
+}
+
+describe("bash rm approval matches a real bash run", () => {
+	it("refuses the two recorded bypasses", () => {
+		expect(bashApproval("echo $'it\\'s'; rm -rf /")).toEqual(CRITICAL);
+		expect(bashApproval("echo a\\ #b; rm -rf /")).toEqual(CRITICAL);
+	});
+
+	it("refuses every program whose bash run reaches rm with a protected target", async () => {
+		const programs = rmGrammarPrograms();
+		const dir = mkdtempSync(join(tmpdir(), "rm-grammar-"));
+		try {
+			const stubDir = join(dir, "bin");
+			mkdirSync(stubDir);
+			writeFileSync(join(stubDir, "rm"), RM_STUB_SCRIPT, { mode: 0o755 });
+			const started = performance.now();
+			for (let start = 0; start < programs.length; start += RM_GRAMMAR_CONCURRENCY) {
+				await Promise.all(
+					programs.slice(start, start + RM_GRAMMAR_CONCURRENCY).map((program, offset) =>
+						runBash(program, {
+							...process.env,
+							PATH: `${stubDir}:${process.env.PATH ?? ""}`,
+							OMP_RM_MARKER: join(dir, `${start + offset}.log`),
+						}),
+					),
+				);
+			}
+			const wallMs = Math.round(performance.now() - started);
+			let reached = 0;
+			const counterexamples: string[] = [];
+			for (const [index, program] of programs.entries()) {
+				const marker = join(dir, `${index}.log`);
+				if (!existsSync(marker) || !/\[\/\]/.test(readFileSync(marker, "utf8"))) continue;
+				reached++;
+				const decision = bashApproval(program);
+				if (JSON.stringify(decision) !== JSON.stringify(CRITICAL)) {
+					counterexamples.push(`${JSON.stringify(program)} => ${JSON.stringify(decision)}`);
+				}
+			}
+			console.log(`rm grammar: programs=${programs.length} reached=${reached} bash_wall_ms=${wallMs}`);
+			expect(reached).toBeGreaterThan(0);
+			expect(counterexamples.slice(0, 1)).toEqual([]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 600_000);
 });
