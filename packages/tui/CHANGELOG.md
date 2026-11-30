@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- Key hints draw a theme's `symbols.overrides` for `key.*` keys, so a theme's Esc glyph now reaches the interrupt hint ([#20926](https://github.com/can1357/oh-my-pi/issues/20926)).
 - Figures and images no longer render at half resolution on Retina iTerm2 until the first window resize ([#20979](https://github.com/can1357/oh-my-pi/issues/20979)).
 - A UI computation that throws now keeps reporting its error instead of silently yielding an empty value on later reads, and one failing UI update no longer stops the other pending updates ([#20625](https://github.com/can1357/oh-my-pi/issues/20625)).
 - On Ghostty, images in a resumed session's scrollback are drawn instead of left as blank rows ([#20523](https://github.com/can1357/oh-my-pi/issues/20523)).
