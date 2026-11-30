@@ -12,7 +12,7 @@
 import type * as fsTypes from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isEnoent, logger, withTimeout } from "@oh-my-pi/pi-utils";
+import { isEnoent, logger, pathIsWithinLexical, withTimeout } from "@oh-my-pi/pi-utils";
 import { resolveContainedPath } from "../discovery/contained-path";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import {
@@ -128,9 +128,10 @@ async function skillTargetPath(
 	// Symlinks may target other files inside the same package.
 	if (!skill.containRoot && !contain) return { skill, path: resolvedPath };
 	const containRoot = skill.containRoot ?? (await fs.realpath(skill.baseDir));
-	// Local skill roots may themselves be links. Rebase their lexical children
-	// onto the real root before the shared helper checks descendant links.
-	const containmentPath = skill.containRoot
+	// Skill roots may themselves be links (a local skill dir, or a plugin installed under a link). Rebase
+	// a lexical child onto the real root before the shared helper checks descendant links. A path already
+	// under the real root, such as the discovery-checked instruction file, is checked as it is.
+	const containmentPath = pathIsWithinLexical(containRoot, resolvedPath)
 		? resolvedPath
 		: path.resolve(containRoot, path.relative(path.resolve(skill.baseDir), resolvedPath));
 	const escape = `skill:// path resolves outside the ${skill.containRoot ? "plugin" : "skill"} root: ${url.href}`;

@@ -40,6 +40,7 @@ import {
 	parseRequestIdFormat,
 	scanSkillsFromDir,
 } from "./helpers";
+import { realpathIfExists } from "./contained-path";
 import { listOmpExtensionRoots, type OmpExtensionRoot } from "./omp-extension-roots";
 import { resolvePluginStdioPaths } from "./substitute-plugin-root";
 
@@ -68,16 +69,19 @@ async function allowedRoots(ctx: LoadContext, surface: "skills" | "mcp" | "other
 async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 	const roots = await allowedRoots(ctx, "skills");
 	const results = await Promise.all(
-		roots.map(root =>
-			scanSkillsFromDir(ctx, {
+		roots.map(async root => {
+			const containRoot = (await realpathIfExists(root.path)) ?? root.path;
+			const result = await scanSkillsFromDir(ctx, {
 				dir: path.join(root.path, "skills"),
 				pluginRoot: root.path,
 				providerId: PROVIDER_ID,
 				level: root.level,
 				requireDescription: true,
 				pluginName: root.name,
-			}),
-		),
+			});
+			// Reads of the skill's files re-check containment against the real package root (see loadSkillPromptBody).
+			return { ...result, items: result.items.map(item => ({ ...item, containRoot })) };
+		}),
 	);
 	return mergeLoadResults(results);
 }
