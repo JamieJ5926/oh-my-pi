@@ -11,6 +11,7 @@ import {
 	stringify,
 	visit,
 	type YAMLMap,
+	type YAMLSeq,
 } from "yaml";
 import { isRecord, stringifyYamlConfig } from "@oh-my-pi/pi-utils";
 
@@ -20,29 +21,37 @@ interface Edit {
 	text: string;
 }
 
+const BOM = "\uFEFF";
+
 /**
  * Returns `source` with its values changed to `next`. Only the text of the changed values, added keys and removed
- * keys is edited, so comments, quoting, blank lines and the trailing newline survive. Text that is empty or does not
- * parse as a mapping is written in full, and so is a file with anchors or aliases, where one edit can change a value
- * read through another node.
+ * keys is edited, so comments, quoting, blank lines, indentation and the line-break style survive. Text that is empty
+ * or does not parse as a mapping is written in full. A change the splice refuses goes through the document API, which
+ * re-indents the file; a file with anchors or aliases is written in full then, since rewriting an anchored value would
+ * also change every alias that reads it.
  */
 export function reconcileYamlConfig(source: string, next: Record<string, unknown>): string {
 	if (source.trim() === "") return stringifyYamlConfig(next);
-	const doc = parseDocument(source);
+	// A key written twice reads back as its last value, the same way the settings reader parses it, so it is edited in place.
+	const doc = parseDocument(source, { uniqueKeys: false });
 	if (doc.errors.length > 0) return stringifyYamlConfig(next);
 	const before: unknown = doc.toJS() ?? {};
 	if (!isRecord(before)) return stringifyYamlConfig(next);
 	if (sameValue(before, next)) return source;
-	if (hasAnchorsOrAliases(doc)) return stringifyYamlConfig(next);
+	const eol = source.includes("\r\n") ? "\r\n" : "\n";
+
+	// A file of comments alone has no mapping yet, so every key is new and goes after the comments.
+	if (doc.contents === null) return appendKeys(source, eol, next);
 
 	const edits: Edit[] = [];
-	if (isMap(doc.contents) && spliceMap(source, doc.contents, before, next, edits)) return applyEdits(source, edits);
+	if (isMap(doc.contents) && spliceMap(source, doc.contents, before, next, edits, eol)) {
+		return applyEdits(source, edits);
+	}
 
-	// A change the text splice cannot express (an array, a flow mapping, a value that spans lines): rewrite those
-	// nodes through the document API, keeping every other node's comments and quoting.
-	if (!isMap(doc.contents)) return stringifyYamlConfig(next);
+	if (!isMap(doc.contents) || hasAnchorsOrAliases(doc)) return stringifyYamlConfig(next);
 	reconcileMap(doc, doc.contents, before, next);
-	return doc.toString({ lineWidth: 0 });
+	const text = doc.toString({ lineWidth: 0 });
+	return eol === "\r\n" ? text.replaceAll("\n", "\r\n") : text;
 }
 
 /** Text edits that turn the block mapping `map` from `before` into `after`; false when a change needs the document API. */
@@ -52,9 +61,11 @@ function spliceMap(
 	before: Record<string, unknown>,
 	after: Record<string, unknown>,
 	edits: Edit[],
+	eol: string,
 ): boolean {
-	// A mapping emptied by removals would be written as a bare null key, which reads back differently.
-	if (map.flow || map.items.length === 0 || !keyOrderKept(before, after)) return false;
+	// A mapping emptied by removals would be written as a bare null key, which reads back differently. An anchored
+	// mapping is read through its aliases too, so a change inside it is written in full.
+	if (map.flow || map.items.length === 0 || isAnchored(map) || !keyOrderKept(before, after)) return false;
 	if (liveKeys(after).length === 0) return false;
 	const first = map.items[0];
 	if (!isScalar(first.key)) return false;
@@ -67,22 +78,31 @@ function spliceMap(
 		seen.add(key);
 		const value = after[key];
 		if (value === undefined) {
+			// Removing an anchored node would leave the aliases that read it unresolved.
+			if (hasAnchor(pair)) return false;
 			edits.push(removePairLines(source, pair));
 			continue;
 		}
 		if (sameValue(before[key], value)) continue;
 		const node = pair.value;
 		if (isScalar(node) && node.range) {
-			// An empty value, a tagged value or a block scalar has a range that the text cannot be spliced into.
+			// An empty value, a tagged or anchored value, or a block scalar has a range that the text cannot be spliced into.
 			const [start, end] = node.range;
 			const text = inlineText(value);
-			if (text === undefined || node.tag !== undefined || end <= start) return false;
+			if (text === undefined || node.tag !== undefined || hasAnchor(node) || end <= start) return false;
 			if (/[\r\n]/.test(source.slice(start, end))) return false;
 			edits.push({ start, end, text });
 			continue;
 		}
+		if (isSeq(node) && Array.isArray(value)) {
+			if (hasAnchor(node)) return false;
+			const edit = sequenceEdit(source, node, value, eol);
+			if (!edit) return false;
+			edits.push(edit);
+			continue;
+		}
 		if (isMap(node) && isRecord(value) && isRecord(before[key])) {
-			if (!spliceMap(source, node, before[key], value, edits)) return false;
+			if (!spliceMap(source, node, before[key], value, edits, eol)) return false;
 			continue;
 		}
 		return false;
@@ -97,21 +117,27 @@ function spliceMap(
 	if (lastKey === undefined || after[lastKey] === undefined || anchor === undefined) return false;
 	// A keep-chomped block scalar owns the blank lines after it, which the insertion would land in front of.
 	if (hasBlockScalar(last.value)) return false;
-	const lines: string[] = [];
-	const pad = " ".repeat(column);
-	for (const key of added) {
-		for (const line of stringify({ [key]: after[key] }, { lineWidth: 0 })
-			.trimEnd()
-			.split("\n")) {
-			lines.push(pad + line);
-		}
-	}
 	const lineEnd = source.indexOf("\n", contentEnd(source, anchor));
-	const at = lineEnd === -1 ? source.length : lineEnd;
+	// The insertion goes in front of a CRLF break, so the break that ends the last pair stays whole.
+	const at = lineEnd === -1 ? source.length : lineEnd - (source[lineEnd - 1] === "\r" ? 1 : 0);
 	// An edit inside the last pair (a removed nested key, say) would cover the insertion point.
 	if (edits.some(edit => edit.end > at || (edit.start === at && edit.end === at))) return false;
-	edits.push({ start: at, end: at, text: `\n${lines.join("\n")}` });
+	const text = blockText(after, added, " ".repeat(column), eol);
+	edits.push({ start: at, end: at, text: `${eol}${text}${lineEnd === -1 ? eol : ""}` });
 	return true;
+}
+
+/** Text that writes sequence `value` over the block text of `node`, or undefined when that text cannot hold it. */
+function sequenceEdit(source: string, node: YAMLSeq, value: unknown[], eol: string): Edit | undefined {
+	if (node.flow || !node.range) return undefined;
+	const start = node.range[0];
+	const stop = contentEnd(source, node.range[1]);
+	// A comment inside the sequence's text would be replaced along with it.
+	if (stop <= start || source.slice(start, stop).includes("#")) return undefined;
+	const pad = " ".repeat(columnOf(source, start));
+	// The first line starts at the sequence's own column, where the source text already stands.
+	const text = blockLines(stringify(value, { lineWidth: 0 }), pad, eol).slice(pad.length);
+	return { start, end: stop, text };
 }
 
 /** Rewrites the nodes of `map` that differ from `before` so that it reads back as `after`, keeping the rest. */
@@ -123,16 +149,24 @@ function reconcileMap(
 ): void {
 	for (const key of Object.keys(before)) {
 		if (after[key] !== undefined) continue;
-		const index = map.items.findIndex(pair => keyIs(pair, key));
-		if (index !== -1) map.items.splice(index, 1);
+		// Every pair under the key goes: a key written twice reads back as its last value.
+		for (let index = map.items.length - 1; index >= 0; index--) {
+			if (keyIs(map.items[index], key)) map.items.splice(index, 1);
+		}
 	}
 	for (const key of liveKeys(after)) {
 		if (sameValue(before[key], after[key])) continue;
-		const pair = map.items.find(candidate => keyIs(candidate, key));
-		if (!pair) {
+		const pairs = map.items.filter(candidate => keyIs(candidate, key));
+		if (pairs.length === 0) {
 			map.add(doc.createPair(key, after[key]));
 			continue;
 		}
+		// A key written twice is replaced whole, since none of its pairs alone is the value that was read back.
+		if (pairs.length > 1) {
+			for (const pair of pairs) pair.value = doc.createNode(after[key]);
+			continue;
+		}
+		const [pair] = pairs;
 		const node = pair.value;
 		if (isMap(node) && isRecord(before[key]) && isRecord(after[key])) {
 			reconcileMap(doc, node, before[key], after[key]);
@@ -198,7 +232,7 @@ function hasAnchorsOrAliases(doc: Document): boolean {
 	let found = false;
 	visit(doc, {
 		Node(_key, node) {
-			if (isAlias(node) || (node as { anchor?: string }).anchor !== undefined) {
+			if (isAlias(node) || isAnchored(node)) {
 				found = true;
 				return visit.BREAK;
 			}
@@ -207,7 +241,19 @@ function hasAnchorsOrAliases(doc: Document): boolean {
 	return found;
 }
 
-/** Offset where the pair's text ends: its value, or its key when the value is empty. */
+function isAnchored(node: unknown): boolean {
+	return (node as { anchor?: string } | null | undefined)?.anchor !== undefined;
+}
+
+/** Whether `node`, or any node under it, carries an anchor that an alias may read. */
+function hasAnchor(node: unknown): boolean {
+	if (node === null || typeof node !== "object") return false;
+	if (isAnchored(node)) return true;
+	if (isPair(node)) return hasAnchor(node.key) || hasAnchor(node.value);
+	if (isMap(node) || isSeq(node)) return node.items.some(hasAnchor);
+	return false;
+}
+
 /** Whether a block scalar (| or >) is in the node: its text runs past its last line, so a splice cannot end at it. */
 function hasBlockScalar(node: unknown): boolean {
 	if (isScalar(node)) return node.type === Scalar.BLOCK_LITERAL || node.type === Scalar.BLOCK_FOLDED;
@@ -219,6 +265,7 @@ function hasBlockScalar(node: unknown): boolean {
 	return false;
 }
 
+/** Offset where the pair's text ends: its value, or its key when the value is empty. */
 function anchorOf(pair: Pair): number | undefined {
 	if (pair.value === null || pair.value === undefined) return isScalar(pair.key) ? pair.key.range?.[1] : undefined;
 	return endOf(pair.value);
@@ -236,6 +283,29 @@ function inlineText(value: unknown): string | undefined {
 	return text.includes("\n") ? undefined : text;
 }
 
+/** Block text of `keys` from `record`, each line indented by `pad`, with no line break after its last line. */
+function blockText(record: Record<string, unknown>, keys: string[], pad: string, eol: string): string {
+	return blockLines(stringify(Object.fromEntries(keys.map(key => [key, record[key]])), { lineWidth: 0 }), pad, eol);
+}
+
+/**
+ * Indents stringified YAML by `pad`. Only the line break stringify ends with is dropped: a keep-chomped block
+ * scalar's blank lines are part of its value, so they stay.
+ */
+function blockLines(stringified: string, pad: string, eol: string): string {
+	return stringified
+		.slice(0, -1)
+		.split("\n")
+		.map(line => (line === "" ? line : pad + line))
+		.join(eol);
+}
+
+/** Appends `record`'s keys as block text after `source`, which holds comments, blank lines or a document marker only. */
+function appendKeys(source: string, eol: string, record: Record<string, unknown>): string {
+	const lead = source.endsWith("\n") ? "" : eol;
+	return `${source}${lead}${blockText(record, liveKeys(record), "", eol)}${eol}`;
+}
+
 function removePairLines(source: string, pair: Pair): Edit {
 	const keyRange = isScalar(pair.key) ? pair.key.range : undefined;
 	const start = keyRange ? source.lastIndexOf("\n", keyRange[0] - 1) + 1 : 0;
@@ -251,8 +321,11 @@ function contentEnd(source: string, offset: number): number {
 	return end;
 }
 
+/** The indentation of the text at `offset`; a byte-order mark at the start of the file is not indentation. */
 function columnOf(source: string, offset: number): number {
-	return offset - (source.lastIndexOf("\n", offset - 1) + 1);
+	const lineStart = source.lastIndexOf("\n", offset - 1) + 1;
+	const bom = lineStart === 0 && source.startsWith(BOM) ? BOM.length : 0;
+	return offset - lineStart - bom;
 }
 
 function applyEdits(source: string, edits: Edit[]): string {
