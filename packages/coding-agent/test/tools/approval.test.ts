@@ -494,6 +494,8 @@ describe("bash critical patterns", () => {
 		"ssh host 'rm -rf' /",
 		'eval "echo; rm" -rf /',
 		'eval "echo; sudo" rm x',
+		"./wrapper rm -rf /",
+		"strace -f rm -rf /",
 	])("keeps refusing a real delete: %s", command => {
 		expect(bashApproval(command)).toEqual({
 			tier: "exec",
