@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { YAML } from "bun";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { reconcileYamlConfig } from "@oh-my-pi/pi-coding-agent/config/yaml-reconcile";
@@ -86,6 +87,51 @@ describe("Settings config.yml writes keep the user's text", () => {
 		);
 	});
 
+	it("keeps the comments of a project config.yml when a project role is written", async () => {
+		const projectFile = path.join(box.cwd, ".omp", "config.yml");
+		fs.mkdirSync(path.dirname(projectFile), { recursive: true });
+		fs.writeFileSync(projectFile, "# project pins\nmodelRoles:\n  default: openai/gpt-5-codex   # keep\n");
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		settings.setProjectModelRole("smol", "anthropic/claude-haiku-4-5");
+		await settings.flush();
+
+		expect(fs.readFileSync(projectFile, "utf8")).toBe(
+			"# project pins\nmodelRoles:\n  default: openai/gpt-5-codex   # keep\n  smol: anthropic/claude-haiku-4-5\n",
+		);
+	});
+
+	it("removes the key of an unset role and keeps the comments around it", async () => {
+		const text =
+			"# keep me\nmodelRoles:\n  default: openai/gpt-5-codex   # daily\n  smol: anthropic/claude-haiku-4-5\n";
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(box.configPath, text);
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		settings.setModelRole("smol", undefined);
+		await settings.flush();
+
+		expect(fs.readFileSync(box.configPath, "utf8")).toBe(
+			"# keep me\nmodelRoles:\n  default: openai/gpt-5-codex   # daily\n",
+		);
+	});
+
+	it("keeps the comments of a legacy queueMode file when a role is picked", async () => {
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(
+			box.configPath,
+			"# legacy\nqueueMode: all   # old name\nmodelRoles:\n  default: openai/gpt-5-codex\n",
+		);
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		settings.setModelRole("default", "anthropic/claude-fable-5-1");
+		await settings.flush();
+
+		const written = fs.readFileSync(box.configPath, "utf8");
+		expect(written).toContain("# legacy");
+		expect(YAML.parse(written)).toEqual({
+			steeringMode: "all",
+			modelRoles: { default: "anthropic/claude-fable-5-1" },
+		});
+	});
+
 	it("writes a file whose alias reads an anchored value as the settings layer reads it", async () => {
 		fs.mkdirSync(box.agentDir, { recursive: true });
 		fs.writeFileSync(box.configPath, "modelRoles:\n  default: &chosen openai/gpt-5-codex\n  smol: *chosen\n");
@@ -113,7 +159,9 @@ describe("Settings config.yml writes keep the user's text", () => {
 		cfgThemeDark.set(settings, "titanium");
 		await settings.flush();
 
-		expect(fs.readFileSync(box.configPath, "utf8")).toBe("# only comments\n# second line\ntheme:\n  dark: titanium\n");
+		expect(fs.readFileSync(box.configPath, "utf8")).toBe(
+			"# only comments\n# second line\ntheme:\n  dark: titanium\n",
+		);
 	});
 
 	it("keeps the comments of a file with an anchor when an unrelated setting is written", async () => {
@@ -181,7 +229,10 @@ describe("reconcileYamlConfig keeps the text the user wrote", () => {
 	});
 
 	it("keeps the comment of a block sequence item when the sequence changes", () => {
-		const text = reconcileYamlConfig("list:\n  - a # keep this comment\n  - b\nother: 1\n", { list: ["a", "c"], other: 1 });
+		const text = reconcileYamlConfig("list:\n  - a # keep this comment\n  - b\nother: 1\n", {
+			list: ["a", "c"],
+			other: 1,
+		});
 
 		expect(text).toBe("list:\n  - a # keep this comment\n  - c\nother: 1\n");
 	});
@@ -214,6 +265,6 @@ describe("reconcileYamlConfig keeps the text the user wrote", () => {
 	it("keeps the comments of a file with a duplicate key when another key is changed", () => {
 		const text = reconcileYamlConfig("a: 1\na: 2\nb: 3  # c\n", { a: 9, b: 3 });
 
-		expect(text).toBe("a: 9\na: 9\nb: 3  # c\n");
+		expect(text).toBe("a: 1\na: 9\nb: 3  # c\n");
 	});
 });

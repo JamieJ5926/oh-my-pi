@@ -92,12 +92,12 @@ const MAIN: Fixture = {
 		L("  patterns:", "bash.patterns"),
 		L("    # first item", "bash.patterns"),
 		L('    - match: "git push --force*"   # dash line comment', "bash.patterns[0]"),
-		L("      approval: deny", "bash.patterns[0]"),
+		L("      approval: deny", "bash.patterns[0].approval"),
 		L("    # second item", "bash.patterns"),
 		L('    - match: "npm publish"', "bash.patterns[1]"),
-		L("      approval: ask", "bash.patterns[1]"),
+		L("      approval: ask", "bash.patterns[1].approval"),
 		L("    - match: rm -rf", "bash.patterns[2]"),
-		L("      approval: deny", "bash.patterns[2]"),
+		L("      approval: deny", "bash.patterns[2].approval"),
 		L("tools:", "tools"),
 		L("    # reads", "tools"),
 		L("    - read   # reads files", "tools[0]"),
@@ -165,9 +165,7 @@ const MAIN: Fixture = {
 		edit("sequence replaced by one item", "struct", ["bash.patterns"], o =>
 			set(o, ["bash", "patterns"], [{ match: "z", approval: "allow" }]),
 		),
-		edit("sequence same length, two items", "struct", ["tools[0]", "tools[1]"], o =>
-			set(o, ["tools"], ["x", "y"]),
-		),
+		edit("sequence same length, two items", "struct", ["tools[0]", "tools[1]"], o => set(o, ["tools"], ["x", "y"])),
 		edit("sequence appended", "struct", [], o => at(o, ["tools"], a => [...(a as unknown[]), "z"])),
 		edit("sequence to scalar", "struct", ["tools"], o => set(o, ["tools"], "none")),
 		edit("flow value changed", "struct", ["flow"], o => set(o, ["flow", "a"], [9])),
@@ -223,7 +221,13 @@ const SPECIALS: Fixture[] = [
 	},
 	{
 		name: "anchors and aliases",
-		lines: [L("# sentinel", "keep"), L("base: &b", "base"), L("  x: 1", "base.x"), L("copy: *b", "copy"), L("other: 2", "other")],
+		lines: [
+			L("# sentinel", "keep"),
+			L("base: &b", "base"),
+			L("  x: 1", "base.x"),
+			L("copy: *b", "copy"),
+			L("other: 2", "other"),
+		],
 		edits: [
 			NOOP,
 			edit("anchored value changed", "struct", ["base.x", "copy"], o => set(o, ["base", "x"], 5)),
@@ -265,13 +269,7 @@ const SPECIALS: Fixture[] = [
 	},
 	{
 		name: "numeric-looking keys",
-		lines: [
-			L("# sentinel", "keep"),
-			L("1: one", "1"),
-			L('"2": two', "2"),
-			L("3.5: x", "3.5"),
-			L("k: v", "k"),
-		],
+		lines: [L("# sentinel", "keep"), L("1: one", "1"), L('"2": two', "2"), L("3.5: x", "3.5"), L("k: v", "k")],
 		edits: [
 			NOOP,
 			edit("integer key changed", "struct", ["1"], o => set(o, ["1"], "uno")),
@@ -386,7 +384,12 @@ const SPECIALS: Fixture[] = [
 	},
 	{
 		name: "tab characters in comments",
-		lines: [L("# sentinel", "keep"), L("a: 1\t# tab\there", "a", "\t# tab\there"), L("# \tcomment", "keep"), L("b: 2", "b")],
+		lines: [
+			L("# sentinel", "keep"),
+			L("a: 1\t# tab\there", "a", "\t# tab\there"),
+			L("# \tcomment", "keep"),
+			L("b: 2", "b"),
+		],
 		edits: [
 			NOOP,
 			edit("a changed", "scalar", ["a"], o => set(o, ["a"], 3)),
@@ -406,7 +409,14 @@ const SPECIALS: Fixture[] = [
 	},
 	{
 		name: "keep-chomped block scalar",
-		lines: [L("# sentinel", "keep"), L("notes: |+", "notes"), L("  kept", "notes"), L("", "notes"), L("", "notes"), L("tail: 1", "tail")],
+		lines: [
+			L("# sentinel", "keep"),
+			L("notes: |+", "notes"),
+			L("  kept", "notes"),
+			L("", "notes"),
+			L("", "notes"),
+			L("tail: 1", "tail"),
+		],
 		edits: [
 			NOOP,
 			edit("tail changed", "scalar", ["tail"], o => set(o, ["tail"], 2)),
