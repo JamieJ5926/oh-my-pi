@@ -179,9 +179,6 @@ const CRITICAL_RM_TEXT_PATTERNS = [
 	/\bsudo\s+rm\b/i, // any `sudo rm`.
 ];
 
-/** Bash syntax the simple-command reading does not follow: a substitution, a parameter, a backtick, a redirect, a comment or a continuation. */
-const UNREAD_BASH_SYNTAX = /[`$<>#]|\\\n/;
-
 /** Commands that print, read, move or test text and never run an argument as a command line. `rg` and `git grep` are left out: `--pre` and `-O` run one. `printf` is left out: `printf -v` assigns a string that a later command can run (a zsh function, a bash hash entry). */
 const TEXT_ONLY_COMMANDS = new Set([
 	"cat",
@@ -268,17 +265,23 @@ const SHELL_LINE_COMMANDS = new Set([
 const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 
 /**
- * Whether a bash command runs a critical rm. When every simple command is judged from its words (see
- * isJudgedSimpleCommand), the rm calls are read from those words, so text quoted inside a grep pattern
- * or a commit message is not a delete. Otherwise the line may run its text, so the rm text patterns are
- * matched on the raw command and on each simple command's quote-removed words. A command in SHELL_LINE_COMMANDS
+ * Whether a bash command runs a critical rm. The parsed tree decides when the walk read all of it: a tree
+ * command that is a critical rm is critical, and a complete tree of literal commands that are all judged safe
+ * (see isJudgedSimpleCommand) is not, so text quoted inside a grep pattern or a commit message is not a delete.
+ * Otherwise (no tree, an unread heredoc or nested body, or a command that is not judged) the rm text patterns
+ * are matched on the raw command and on each simple command's quote-removed words. A command in SHELL_LINE_COMMANDS
  * has all its words joined. Any other command's words are matched one by one, and from each word that is an rm
  * or sudo command (see RM_RUN_WORD) to the end of its simple command, those words joined, so an argument that
  * quotes rm text, such as `rg 'rm -rf' /tmp/docs`, is not joined with the words after it.
  */
-function isCriticalRemoval(command: string): boolean {
+function isCriticalRemoval(command: string, analysis: BashApprovalAnalysis | null): boolean {
+	if (analysis) {
+		if (analysis.treeCommands.some(c => isCriticalRmCall(c.argv))) return true;
+		if (analysis.treeComplete && analysis.treeCommands.every(c => c.literal && isJudgedSimpleCommand(c.argv))) {
+			return false;
+		}
+	}
 	const simple = tokenizeShellSegments(command);
-	if (!UNREAD_BASH_SYNTAX.test(command) && simple.every(isJudgedSimpleCommand)) return simple.some(isCriticalRmCall);
 	return (
 		CRITICAL_RM_TEXT_PATTERNS.some(pattern => pattern.test(command)) ||
 		simple.some(words => {
@@ -321,8 +324,8 @@ function isJudgedSimpleCommand(words: readonly string[]): boolean {
 }
 
 /** Whether a bash command matches a critical pattern on its text, or runs a critical rm. */
-function isCriticalCommand(command: string): boolean {
-	return CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(command)) || isCriticalRemoval(command);
+function isCriticalCommand(command: string, analysis: BashApprovalAnalysis | null): boolean {
+	return CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(command)) || isCriticalRemoval(command, analysis);
 }
 
 /**
@@ -1103,7 +1106,8 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const singleArgvLine = analysis?.valid && analysis.single ? analysis.single.argv.join(" ") : undefined;
 		const criticalCommand =
 			command !== "" &&
-			(isCriticalCommand(command) || (singleArgvLine !== undefined && isCriticalCommand(singleArgvLine)));
+			(isCriticalCommand(command, analysis) ||
+				(singleArgvLine !== undefined && CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(singleArgvLine))));
 		if (!compoundSegments && criticalCommand) {
 			return { tier: "exec", override: true, reason: "Critical pattern detected" };
 		}
@@ -1176,11 +1180,11 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const segmentCritical = clauses.map((clause, idx) => {
 			const literalCommand = clauseEligibility[idx] ? clause.simple!.argv.join(" ") : undefined;
 			return (
-				isCriticalCommand(clause.text) ||
+				isCriticalCommand(clause.text, analyzeBashApproval(clause.text, dialect)) ||
 				(literalCommand !== undefined && CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(literalCommand)))
 			);
 		});
-		const wholeChainOnlyCritical = command !== "" && isCriticalCommand(command) && !segmentCritical.some(Boolean);
+		const wholeChainOnlyCritical = command !== "" && isCriticalCommand(command, analysis) && !segmentCritical.some(Boolean);
 		if (wholeChainOnlyCritical) return null;
 
 		let chainUntainted = true;
