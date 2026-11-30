@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `analyzeBashApproval` returns `treeCommands` and `treeComplete`, so the `bash` tool judges a critical `rm` from the parsed command tree. A quoted `$'..'` word or an escaped space no longer hides `rm -rf /` from the check ([#20426](https://github.com/can1357/oh-my-pi/pull/20426) by [@JamieJ5926](https://github.com/JamieJ5926)).
+
 ## [19.4.0] - 2026-11-30
 
 ### Added
