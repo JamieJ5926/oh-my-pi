@@ -226,6 +226,8 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 	let regexAllowed = true;
 	// The identifier run that was the previous code token, if it was one.
 	let prevWord: string | undefined;
+	// Whether the previous code token was a `.`, so the next name is a property rather than a keyword.
+	let afterDot = false;
 	let i = 0;
 	while (i < before) {
 		const top = modes.at(-1);
@@ -265,11 +267,14 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 			continue;
 		}
 		const precedingWord = prevWord;
+		const memberName = afterDot;
 		prevWord = undefined;
+		afterDot = false;
 		IDENTIFIER_RUN.lastIndex = i;
 		const word = IDENTIFIER_RUN.exec(code)?.[0];
 		if (word !== undefined) {
-			prevWord = word;
+			// `for await (` opens a header like `for (`; a name after `.` is a property, not a keyword.
+			if (!memberName) prevWord = word === "await" && precedingWord === "for" ? "for" : word;
 			regexAllowed = REGEX_KEYWORDS.has(word);
 			i += word.length;
 		} else if (ch === "/" && regexAllowed) {
@@ -305,6 +310,7 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 			i += 2;
 		} else {
 			regexAllowed = REGEX_PREFIX.has(ch);
+			afterDot = ch === ".";
 			i++;
 		}
 	}
