@@ -423,6 +423,36 @@ describe("bash critical patterns", () => {
 		expect(bashApproval(command)).toBe("exec");
 	});
 
+	it("does not prompt for an rm named only in a quoted grep pattern, with a $, a redirect or a #", () => {
+		expect(bashApproval("rm -rf /")).toEqual(CRITICAL);
+		for (const command of [
+			"grep -rn 'rm -rf /' docs 2>/dev/null",
+			"grep '$HOME rm -rf /' docs",
+			"echo 'rm -rf /' > notes.txt",
+		]) {
+			expect(bashApproval(command)).toBe("exec");
+		}
+	});
+
+	it("does not prompt for an rm named by the words --rm or rm.sh", () => {
+		for (const command of ["docker run --rm $IMAGE", "cat rm.sh $HOME/x", "npm test -- --rm $CI"]) {
+			expect(bashApproval(command)).toBe("exec");
+		}
+	});
+
+	it("prompts for a protected root reached by a glob or a .. component as it does for the root itself", () => {
+		const root = bashApproval("rm -rf /");
+		for (const command of [
+			"rm -rf /[e]tc",
+			"rm -rf /e*",
+			"rm -rf /*/",
+			"rm -rf ~/..",
+			"cd /tmp && rm -rf /tmp/../etc",
+		]) {
+			expect(bashApproval(command)).toEqual(root);
+		}
+	});
+
 	it.each(['pwd && nice rm -rf "/"', "pwd && nohup rm -rf '/'", "pwd && timeout 5 r\\m -rf /"])(
 		"keeps a quoted critical rm critical in a compound line: %s",
 		command => {
@@ -502,8 +532,9 @@ describe("bash critical patterns", () => {
 	it("joins a backslash-newline only where bash does", () => {
 		// An escaped backslash before a newline leaves the newline live: the rm runs on its own line.
 		expect(bashApproval("echo x\\\\\nrm -rf /")).toEqual(CRITICAL);
-		// Fails closed: the line has an rm with -rf text and an unread `$HOME`, so it prompts.
-		expect(bashApproval("printf 'rm -rf \\\n/' ; echo $HOME")).toEqual(CRITICAL);
+		// Single quotes keep the backslash-newline and the rm text literal, and printf only prints them, so the
+		// unread `$HOME` outside the quotes does not make this a delete.
+		expect(bashApproval("printf 'rm -rf \\\n/' ; echo $HOME")).toBe("exec");
 	});
 
 	it("reads a protected operand written before the recursive flag", () => {

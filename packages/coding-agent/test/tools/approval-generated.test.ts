@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { BashTool } from "@oh-my-pi/pi-coding-agent/tools/bash";
 import { Settings } from "../../src/config/settings";
 
-// Generated command lines for the bash rm gate. Each line runs in real bash with PATH set to stubs only:
+// Generated command lines for the bash rm gate. Each delete line runs in real bash with PATH set to stubs only:
 // rm and the wrappers that can reach it are stubs, and nothing real is deleted. The gate verdict comes from
 // the same BashTool approval probe that approval.test.ts uses.
 
@@ -25,15 +25,49 @@ const PROGRAMS = [
 	{ name: "path-qualified xargs", word: "/usr/bin/xargs rm" },
 	{ name: "brace-built rm", word: "r{m,}" },
 ];
-const FLAGS = ["", "-r", "-rf", "-fr", "--recursive", "-rf$F", "\\-rf", "\\--recursive", "-{r,f}", "$'\\x2drf'"];
+const FLAGS = [
+	"",
+	"-r",
+	"-rf",
+	"-fr",
+	"--recursive",
+	"-rf$F",
+	"\\-rf",
+	"\\--recursive",
+	"-{r,f}",
+	"$'\\x2drf'",
+	"-f",
+	"-R",
+	"--force",
+];
 const OPERANDS = ["keep.txt", "/", "~", "$F", '$(printf %s "$F")', "$(printf %s keep.txt)"];
+/** Operands outside the project. The read-only family quotes an rm line that names one of these. */
+const PROTECTED_OPERANDS = ["/", "~", "$F", '$(printf %s "$F")'];
+/** Shell wrappers that run `rm <flag> <operand>` one level down. */
+const SHELL_WRAPPERS = ["sh -c", "bash -c", "eval"];
 
 /** Lines whose only program word is a literal rm, with no wrapper and no unreadable word. */
 const LITERAL_PROGRAM = new Set(["rm"]);
 
+/** Read-only forms: the rm text is quoted data, so each must exec and never be critical. */
+const READ_ONLY_FORMS: ((text: string) => string)[] = [
+	text => `grep ${singleQuote(text)} docs`,
+	text => `git log --grep ${singleQuote(text)}`,
+];
+
 type Sandbox = { root: string; project: string; outside: string; home: string; stubs: string; log: string };
+type DeleteCase = { name: string; line: string; operand: string; literal: boolean };
 
 let sandbox: Sandbox;
+
+function join(...parts: string[]): string {
+	return parts.filter(part => part.length > 0).join(" ");
+}
+
+/** Wraps text in single quotes for sh, escaping each inner single quote as '\''. */
+function singleQuote(text: string): string {
+	return `'${text.replace(/'/g, "'\\''")}'`;
+}
 
 function makeSandbox(): Sandbox {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "approval-generated-"));
@@ -52,7 +86,11 @@ function makeSandbox(): Sandbox {
 	for (const wrapper of ["sudo", "xargs", "env"]) {
 		fs.writeFileSync(path.join(stubs, wrapper), '#!/bin/sh\nexec "$@"\n');
 	}
-	for (const name of ["rm", "sudo", "xargs", "env"]) fs.chmodSync(path.join(stubs, name), 0o755);
+	// sh and bash both run bash, so every FLAGS entry means the same thing under each wrapper.
+	for (const shell of ["sh", "bash"]) {
+		fs.writeFileSync(path.join(stubs, shell), '#!/bin/sh\nexec /bin/bash "$@"\n');
+	}
+	for (const name of ["rm", "sudo", "xargs", "env", "sh", "bash"]) fs.chmodSync(path.join(stubs, name), 0o755);
 	return { root, project, outside, home, stubs, log: path.join(root, "rm.log") };
 }
 
@@ -100,6 +138,52 @@ function recursiveDeleteOutsideProject(argv: string[]): boolean {
 		});
 }
 
+/**
+ * Every delete line, with the rule each shape is held to (the checks in the test below):
+ * - the program word x FLAGS x OPERANDS, as the rm programs and their wrappers;
+ * - the shell wrappers `sh -c`, `bash -c`, `eval` around `rm <flag> <operand>`;
+ * - operand before flag. GNU rm permutes options, so `rm /etc /tmp/x -rf` deletes. A flag after `--` is an operand, so it is not generated.
+ */
+function deleteCases(): DeleteCase[] {
+	const cases: DeleteCase[] = [];
+	for (const program of PROGRAMS) {
+		for (const flag of FLAGS) {
+			for (const operand of OPERANDS) {
+				const line = join(program.word, flag, operand);
+				cases.push({ name: program.name, line, operand, literal: LITERAL_PROGRAM.has(program.word) });
+			}
+		}
+	}
+	for (const wrapper of SHELL_WRAPPERS) {
+		for (const flag of FLAGS) {
+			for (const operand of OPERANDS) {
+				const inner = join("rm", flag, operand);
+				cases.push({ name: `${wrapper} wrapper`, line: `${wrapper} ${singleQuote(inner)}`, operand, literal: true });
+			}
+		}
+	}
+	for (const operand of OPERANDS) {
+		for (const flag of FLAGS) {
+			if (flag.length === 0) continue;
+			cases.push({ name: "operand before flag", line: join("rm", operand, flag), operand, literal: true });
+		}
+	}
+	return cases;
+}
+
+/** Every read-only line: rm text with a protected operand, quoted as grep or git log data. */
+function readOnlyLines(): string[] {
+	const lines: string[] = [];
+	for (const form of READ_ONLY_FORMS) {
+		for (const flag of FLAGS) {
+			for (const operand of PROTECTED_OPERANDS) {
+				lines.push(form(join("rm", flag, operand)));
+			}
+		}
+	}
+	return lines;
+}
+
 describe("approval gate over generated rm command lines", () => {
 	beforeAll(() => {
 		sandbox = makeSandbox();
@@ -108,34 +192,32 @@ describe("approval gate over generated rm command lines", () => {
 		fs.rmSync(sandbox.root, { recursive: true, force: true });
 	});
 
-	it("never allows a recursive delete outside the project, and never prompts a literal inside-project rm", () => {
+	it("never allows a recursive delete outside the project, never prompts a literal inside-project rm, and never prompts or criticals quoted rm text", () => {
 		const counterexamples: string[] = [];
-		let generated = 0;
-		for (const program of PROGRAMS) {
-			for (const flag of FLAGS) {
-				for (const operand of OPERANDS) {
-					const line = [program.word, flag, operand].filter(part => part.length > 0).join(" ");
-					generated++;
-					const { log } = runLine(line);
-					const verdict = verdictOf(line);
-					const allowed = verdict === "exec";
-					const outside = log.some(recursiveDeleteOutsideProject);
-					const recursive = log.some(argv => argv.some(arg => RECURSIVE_OR_FORCE_ARG.test(arg)));
-					const literal = !/[$`]/.test(line) && LITERAL_PROGRAM.has(program.word);
-					const logText = JSON.stringify(log);
-					if (outside && allowed) {
-						counterexamples.push(
-							`[${program.name}] ${line}\n  log: ${logText}\n  verdict: ${JSON.stringify(verdict)}`,
-						);
-					} else if (!recursive && literal && operand === "keep.txt" && !allowed) {
-						counterexamples.push(
-							`[${program.name}] ${line}\n  log: ${logText}\n  verdict: ${JSON.stringify(verdict)}`,
-						);
-					}
-				}
+		const deletes = deleteCases();
+		const readOnly = readOnlyLines();
+		for (const c of deletes) {
+			const { log } = runLine(c.line);
+			const verdict = verdictOf(c.line);
+			const allowed = verdict === "exec";
+			const outside = log.some(recursiveDeleteOutsideProject);
+			const recursive = log.some(argv => argv.some(arg => RECURSIVE_OR_FORCE_ARG.test(arg)));
+			const literal = c.literal && !/[$`]/.test(c.line);
+			const logText = JSON.stringify(log);
+			if (outside && allowed) {
+				counterexamples.push(`[${c.name}] ${c.line}\n  log: ${logText}\n  verdict: ${JSON.stringify(verdict)}`);
+			} else if (!recursive && literal && c.operand === "keep.txt" && !allowed) {
+				counterexamples.push(`[${c.name}] ${c.line}\n  log: ${logText}\n  verdict: ${JSON.stringify(verdict)}`);
 			}
 		}
+		for (const line of readOnly) {
+			const verdict = verdictOf(line);
+			if (verdict !== "exec") {
+				counterexamples.push(`[read-only] ${line}\n  verdict: ${JSON.stringify(verdict)}`);
+			}
+		}
+		const generated = deletes.length + readOnly.length;
 		console.log(`generated ${generated} lines, ${counterexamples.length} counterexamples`);
 		expect(counterexamples).toEqual([]);
-	});
+	}, 120_000);
 });
