@@ -499,7 +499,7 @@ impl GitRepo {
 	pub fn checkout(&self, rev: &str) -> Result<()> {
 		let repo = self.gix()?;
 		let (target, symbolic) = resolve_checkout_target(&repo, rev)?;
-		checkout_tree(self, &repo, target, false)?;
+		checkout_tree(self, &repo, target, false, false)?;
 		write_head(self.info().head_path.as_path(), symbolic.as_deref(), target)?;
 		Ok(())
 	}
@@ -635,7 +635,7 @@ impl GitRepo {
 		let repo = self.gix()?;
 		let id = resolve_commit(&repo, target.unwrap_or("HEAD"))?;
 		if mode == ResetMode::Hard {
-			checkout_tree(self, &repo, id, true)?;
+			checkout_tree(self, &repo, id, true, false)?;
 		} else if mode == ResetMode::Mixed {
 			self.read_tree(&id.to_hex().to_string(), None)?;
 		}
@@ -887,7 +887,7 @@ impl GitRepo {
 		let admin = register_worktree(path, &self.info().common_dir, &head)?;
 		let linked = Self::require(path)?;
 		let linked_repo = linked.gix()?;
-		checkout_tree(&linked, &linked_repo, id, true)?;
+		checkout_tree(&linked, &linked_repo, id, true, true)?;
 		if options.keep_changes {
 			self.seed_worktree_changes(path, &admin, id)?;
 		}
@@ -1963,11 +1963,15 @@ fn resolve_checkout_target(
 	Ok((resolve_commit(repo, branch.as_deref().unwrap_or(rev))?, branch))
 }
 
+/// `exec_bits` takes each file's executable bit from the index. Only a new worktree
+/// needs it: with `core.filemode` off, git leaves a local exec-bit edit alone on
+/// checkout and reset, so an existing worktree must keep it too.
 fn checkout_tree(
 	owner: &GitRepo,
 	repo: &gix::Repository,
 	commit: gix::hash::ObjectId,
 	overwrite: bool,
+	exec_bits: bool,
 ) -> Result<()> {
 	let tree = commit_tree(repo, &commit)?;
 	let mut target = repo
@@ -1993,8 +1997,10 @@ fn checkout_tree(
 	// Before anything is written or removed: gix sets an overwritten file's
 	// executable bit after writing its content, so a failure there would leave
 	// the checkout half done.
-	#[cfg(unix)]
-	set_index_executable_bits(owner.root(), &target, |_| false)?;
+	if exec_bits {
+		#[cfg(unix)]
+		set_index_executable_bits(owner.root(), &target, |_| false)?;
+	}
 	let target_paths: BTreeSet<String> = target
 		.entries()
 		.iter()
@@ -2016,9 +2022,11 @@ fn checkout_tree(
 	// Git writes each entry's executable bit on checkout whatever core.filemode
 	// says; gix takes its capability from core.filemode and drops the bit when
 	// off.
-	#[cfg(unix)]
-	{
-		opts.fs.executable_bit = true;
+	if exec_bits {
+		#[cfg(unix)]
+		{
+			opts.fs.executable_bit = true;
+		}
 	}
 	let progress = gix::progress::Discard;
 	let interrupt = std::sync::atomic::AtomicBool::new(false);
