@@ -397,6 +397,12 @@ describe("bash critical patterns", () => {
 				"export GIT_EXTERNAL_DIFF='rm -rf /'; git diff",
 				"./test 'rm -rf /'",
 				"script/test 'rm -rf /'",
+				"{rm,-rf,/}",
+				"rm$x -rf /",
+				"$(echo rm) -rf /",
+				"echo 'rm -rf /' > .git/hooks/pre-commit && git commit -m x",
+				"eval $'\\x72m' -rf /",
+				"$'\\x73udo' rm x",
 			],
 		],
 	] satisfies [string, string[]][])("flags %s", (_label, commands) => {
