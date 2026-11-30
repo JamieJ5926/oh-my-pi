@@ -65,12 +65,16 @@ describe("cell syntax error position", () => {
 		[
 			"a slash after a for await header before a backtick",
 			"async function f() { for await (const x of y) /`/.test(s); }\nconst t = `x`;\nconst b = ;",
-			"Unexpected token (line 3, column 11)\n1 | async function f() { for await (const x of y) /`/.test(s); }\n2 | const t = `x`;\n3 | const b = ;\n  | " + " ".repeat(10) + "^",
+			"Unexpected token (line 3, column 11)\n1 | async function f() { for await (const x of y) /`/.test(s); }\n2 | const t = `x`;\n3 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^",
 		],
 		[
 			"a slash after a method named like a header keyword",
 			"const q = o.if(1) / `a\nb`;\nconst t = `x`;\nconst b = ;",
-			"Unexpected token (line 4, column 11)\n2 | b`;\n3 | const t = `x`;\n4 | const b = ;\n  | " + " ".repeat(10) + "^",
+			"Unexpected token (line 4, column 11)\n2 | b`;\n3 | const t = `x`;\n4 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^",
 		],
 		[
 			"two raw backticks, the first one closing the template",
