@@ -117,6 +117,7 @@ type ParsedProgram = {
 
 async function tryParseProgram(
 	code: string,
+	errorRecovery = true,
 ): Promise<{ ast: ParsedProgram; recovered: readonly unknown[] } | { error: unknown }> {
 	const { parse } = await loadBabelParser();
 	try {
@@ -128,7 +129,7 @@ async function tryParseProgram(
 			allowNewTargetOutsideFunction: true,
 			allowSuperOutsideMethod: true,
 			allowUndeclaredExports: true,
-			errorRecovery: true,
+			errorRecovery,
 			plugins: ["typescript"],
 		});
 		return { ast: file as unknown as ParsedProgram, recovered: file.errors ?? [] };
@@ -145,12 +146,58 @@ async function parseProgram(code: string): Promise<ParsedProgram | null> {
 const FRAME_CONTEXT_LINES = 2;
 const FRAME_MAX_LINE_WIDTH = 120;
 
+// Babel reasons for the first error when a template's early close leaves a name in the source.
+const EARLY_CLOSE_REASONS = new Set(["MissingSemicolon", "UnexpectedToken"]);
+// A name Babel may read after the backtick, unicode escapes included; and its plain run, which the cut keeps.
+const IDENTIFIER_NAME =
+	/(?:[\p{ID_Start}$_]|\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4}))(?:[\p{ID_Continue}$]|\\u(?:\{[0-9a-fA-F]+\}|[0-9a-fA-F]{4}))*/uy;
+const PLAIN_IDENTIFIER = /[\p{ID_Start}$_][\p{ID_Continue}$]*/uy;
+
+/**
+ * Babel's first syntax error in `code`, without error recovery: its index and reason code.
+ * Returns `undefined` when Babel accepts the cell.
+ */
+async function firstSyntaxError(code: string): Promise<{ index: number; reasonCode: string } | undefined> {
+	const result = await tryParseProgram(code, false);
+	if (!("error" in result)) return undefined;
+	const { error } = result;
+	if (!(error instanceof Error) || !("loc" in error) || !("reasonCode" in error)) return undefined;
+	const { loc, reasonCode } = error;
+	if (typeof loc !== "object" || loc === null || !("index" in loc) || typeof loc.index !== "number") return undefined;
+	if (typeof reasonCode !== "string") return undefined;
+	return { index: loc.index, reasonCode };
+}
+
+/**
+ * Index of the backtick that closes a template literal early, when Babel fails at the name written
+ * directly after that backtick. Babel decides which backticks delimit templates, so the cell needs
+ * no lexer of its own. Limits: the name must be where Babel first fails (or the cell cut after the
+ * name fails there), and a follower Babel accepts, such as `in`, `instanceof`, `as` or `satisfies`,
+ * gets no hint.
+ */
+async function earlyTemplateClose(code: string): Promise<number | undefined> {
+	const first = await firstSyntaxError(code);
+	if (first === undefined) return undefined;
+	const at = code.lastIndexOf("`", first.index - 1);
+	if (at < 0 || at >= first.index) return undefined;
+	IDENTIFIER_NAME.lastIndex = at + 1;
+	if (IDENTIFIER_NAME.exec(code) === null) return undefined;
+	if (first.index === at + 1) return EARLY_CLOSE_REASONS.has(first.reasonCode) ? at : undefined;
+	// The tokenizer choked inside the name. The cell cut off after its plain run must fail at the follower.
+	PLAIN_IDENTIFIER.lastIndex = at + 1;
+	const plain = PLAIN_IDENTIFIER.exec(code)?.[0];
+	if (plain === undefined) return undefined;
+	const cut = await firstSyntaxError(code.slice(0, at + 1 + plain.length));
+	return cut?.index === at + 1 && EARLY_CLOSE_REASONS.has(cut.reasonCode) ? at : undefined;
+}
+
 /**
  * Builds a `SyntaxError` for a Babel parse failure on the user's cell source. `line` is
  * 1-based and `column` is shown 1-based (Babel reports it 0-based). The message carries the
- * position plus a short code frame with a caret under the offending column.
+ * position plus a short code frame with a caret under the offending column. When `closeAt` (from
+ * `earlyTemplateClose`) is set, it also names the escaping rule for that backtick.
  */
-function buildCellSyntaxError(code: string, error: unknown): SyntaxError | undefined {
+function buildCellSyntaxError(code: string, error: unknown, closeAt: number | undefined): SyntaxError | undefined {
 	if (!(error instanceof Error) || !("loc" in error)) return undefined;
 	const { loc } = error;
 	if (typeof loc !== "object" || loc === null || !("line" in loc) || !("column" in loc)) return undefined;
@@ -189,7 +236,11 @@ function buildCellSyntaxError(code: string, error: unknown): SyntaxError | undef
 			frame.push(`${" ".repeat(gutterWidth)} | ${pad}^`);
 		}
 	}
-	return new SyntaxError(`${reason} (line ${line}, column ${column + 1})\n${frame.join("\n")}`);
+	const message = `${reason} (line ${line}, column ${column + 1})\n${frame.join("\n")}`;
+	if (closeAt === undefined) return new SyntaxError(message);
+	const before = code.slice(0, closeAt).split(/\r\n|[\n\r\u2028\u2029]/);
+	const hint = `The backtick at line ${before.length}, column ${before[before.length - 1].length + 1} closes the template literal before it; escape a backtick inside the template as \\\`.`;
+	return new SyntaxError(`${message}\n${hint}`);
 }
 
 /**
@@ -200,9 +251,10 @@ function buildCellSyntaxError(code: string, error: unknown): SyntaxError | undef
  */
 export async function diagnoseCellSyntaxError(code: string): Promise<SyntaxError | undefined> {
 	const parsed = await tryParseProgram(code);
-	if ("error" in parsed) return buildCellSyntaxError(code, parsed.error);
 	// Babel recovers from some errors (e.g. `break;` outside a loop) and reports them on the AST.
-	return buildCellSyntaxError(code, parsed.recovered[0]);
+	const error = "error" in parsed ? parsed.error : parsed.recovered[0];
+	if (error === undefined) return undefined;
+	return buildCellSyntaxError(code, error, await earlyTemplateClose(code));
 }
 
 // Callee substituted for dynamic `import(...)` calls. Functions handed to puppeteer
