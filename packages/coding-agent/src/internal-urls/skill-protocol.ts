@@ -135,7 +135,7 @@ async function skillTargetPath(
 	const containmentPath = pathIsWithinLexical(containRoot, resolvedPath)
 		? resolvedPath
 		: path.resolve(
-				(await realpathIfExists(skill.baseDir)) ?? skill.baseDir,
+				(await realpathIfExists(skill.baseDir)) ?? containRoot,
 				path.relative(path.resolve(skill.baseDir), resolvedPath),
 			);
 	const escape = `skill:// path resolves outside the ${skill.containRoot ? "plugin" : "skill"} root: ${url.href}`;
