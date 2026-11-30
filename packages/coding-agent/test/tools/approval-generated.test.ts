@@ -23,8 +23,9 @@ const PROGRAMS = [
 	{ name: "ansi-c rm", word: "$'\\x72m'" },
 	{ name: "path-qualified env", word: "/usr/bin/env rm" },
 	{ name: "path-qualified xargs", word: "/usr/bin/xargs rm" },
+	{ name: "brace-built rm", word: "r{m,}" },
 ];
-const FLAGS = ["", "-r", "-rf", "-fr", "--recursive", "-rf$F", "\\-rf", "\\--recursive"];
+const FLAGS = ["", "-r", "-rf", "-fr", "--recursive", "-rf$F", "\\-rf", "\\--recursive", "-{r,f}", "$'\\x2drf'"];
 const OPERANDS = ["keep.txt", "/", "~", "$F", '$(printf %s "$F")', "$(printf %s keep.txt)"];
 
 /** Lines whose only program word is a literal rm, with no wrapper and no unreadable word. */

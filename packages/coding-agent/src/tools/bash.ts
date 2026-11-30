@@ -296,14 +296,12 @@ const RM_COMMAND_TEXT = /\brm(?![\w-])/i;
 /** A recursive or force flag, as text, after a space, a quote, an escape or `=`. */
 const RM_FLAG_TEXT = new RegExp(String.raw`(?:^|[\s"'=\\])(?:${RM_RECURSIVE_OR_FORCE_OPTION})(?![\w-])`, "iu");
 /**
- * A word the rm scanner cannot read as literal text: a variable, `$'...'` or a command substitution, a backtick,
- * a brace, a redirection, a backslash-newline, a tilde-user form, or a wrapper that could run rm. On a line with
- * an rm and a recursive or force flag, one of these makes the gate prompt.
+ * Text that makes a word unreadable as literal text: a variable or `$'...'`, a command substitution, a backtick,
+ * a brace, a redirection, a backslash-newline, or a tilde-user form. Such a word may be the rm command or a flag.
  */
-const UNREADABLE_RM_WORD = new RegExp(
-	String.raw`[$\x60{}<>]|\\\n|~[A-Za-z_]|(?:^|[\s;&|()/])(?:${[...SHELL_LINE_COMMANDS].join("|")})(?=[\s;&|()]|$)`,
-	"iu",
-);
+const UNREADABLE_RM_CHARS = /[$`<>]|\\\n|~[A-Za-z_]|\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}/;
+/** A word the scanner cannot read that may be the rm command or a flag: a variable, a backtick, a `~user` form, or a brace expansion. */
+const UNREADABLE_RM_WORD = /[$`]|~[A-Za-z_]|\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}/;
 
 /**
  * The line with each backslash-newline that bash removes. Bash keeps one inside single quotes, and an
@@ -406,21 +404,33 @@ function isJudgedSimpleCommand(words: readonly string[]): boolean {
 }
 
 /**
- * Whether a bash command fails closed: it has a word the rm scanner cannot read (see UNREADABLE_RM_WORD), and an rm
- * with a recursive or force flag. The words are read as the shell reads them, with quotes and escapes removed, so
- * `r"m"` and `r\m` name rm; a command word that is unreadable (`$X`) may be rm, so it counts as one. The gate
- * prompts for it rather than guessing at the words.
+ * Whether a bash command fails closed. The line is unreadable when it has an UNREADABLE_RM_CHARS word, or a wrapper
+ * (SHELL_LINE_COMMANDS) in command position, and it fails closed when it also names rm and has a recursive or force
+ * flag, or an unreadable word that may be one. Rm is named in the raw text, the text with quotes and escapes removed
+ * (so `r"m"`, `r\m` and a quoted `sh -c` argument name it), or a word read by the shell. The gate prompts for it
+ * rather than guessing at the words.
  */
 function isUnreadableRemoval(raw: string): boolean {
-	if (!UNREADABLE_RM_WORD.test(raw)) return false;
 	const segments = tokenizeShellSegments(joinBashLineContinuations(raw));
-	const words = segments.flat();
-	const flagged = RM_FLAG_TEXT.test(raw) || words.some(word => RM_FLAG_TEXT.test(word));
+	const commandNames = segments.map(([name = ""]) => name);
+	const unreadable =
+		UNREADABLE_RM_CHARS.test(raw) ||
+		commandNames.some(name => SHELL_LINE_COMMANDS.has(name.toLowerCase().replace(/^.*\//, "")));
+	if (!unreadable) return false;
+	const stripped = raw.replace(/["'\\]/g, "");
+	const literalFlag = [raw, stripped, ...segments.flat()].some(text => RM_FLAG_TEXT.test(text));
+	// An unreadable word of a command that names rm may be the flag, so only that command's words count.
+	const unreadableRmWord = segments.some(segment => {
+		const [name = ""] = segment;
+		const mayBeRm =
+			UNREADABLE_RM_WORD.test(name) || segment.some(word => RM_COMMAND_TEXT.test(word.replace(/["'\\]/g, "")));
+		return mayBeRm && segment.some(word => UNREADABLE_RM_WORD.test(word));
+	});
 	const mayRunRm =
 		RM_COMMAND_TEXT.test(raw) ||
-		words.some(word => RM_COMMAND_TEXT.test(word)) ||
-		segments.some(([name = ""]) => /[$`]/.test(name));
-	return flagged && mayRunRm;
+		RM_COMMAND_TEXT.test(stripped) ||
+		commandNames.some(name => UNREADABLE_RM_WORD.test(name));
+	return (literalFlag || unreadableRmWord) && mayRunRm;
 }
 
 /** Whether a line matches a critical pattern on its text, or runs a critical rm. */

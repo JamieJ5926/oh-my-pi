@@ -403,6 +403,7 @@ describe("bash critical patterns", () => {
 		["plain commands", ["rm file.txt", "echo hello", "npm run reboot-tests", "chmod -R 644 ./build"]],
 		["non-system targets", ["source ./local-script.sh", "tee /var/log/app.log", "rm -v /tmp/scratch"]],
 		["relative recursive removal", ["rm -rf -- ./build", "rm --recursive --force ./dist", "rm -rf dir"]],
+		["recursive removal of a path named after a wrapper", ["rm -rf build/time", "rm -rf dist/sh"]],
 		["dd to null sinks", ["dd if=a of=/dev/null bs=4m count=100", "dd if=/dev/sda of=/dev/null bs=1M count=10"]],
 		["dd to stdout", ["dd if=a of=/dev/stdout", "dd if=a of=/dev/fd/1 status=none", "dd if=a of=/dev/null 2>&1"]],
 	] satisfies [string, string[]][])("does not flag %s", (_label, commands) => {
