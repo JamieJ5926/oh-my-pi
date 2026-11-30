@@ -160,11 +160,20 @@ const RM_WORD = /(?!#)(?:[^\s;&|()<>"'`\\]|\\[^\n]|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'
 // Include individual home roots and the macOS backing paths for /etc and /var.
 const RM_PROTECTED_TARGET =
 	/(?:\/+(?:\.\/+)*(?:(?:Applications|bin|boot|dev|etc|lib(?:32|64|x32)?|opt|proc|root|sbin|sys|usr|var|Library|System|(?:home|Users)(?:\/+[^/\s;&|()<>"'`\\]+)?|private(?:\/+(?:etc|var))?)(?:\/+\.)*(?:\/+\*?)?|[.*])?|(?:~|\$(?:HOME|\{HOME\}))(?:\/+\.)*(?:\/+\*?)?)/u;
+// An argument word of an rm line: a plain word, a redirection (`2>/dev/null`), or a `$(...)` substitution.
+// Bash removes a redirection and expands a substitution without ending the argument list.
+const RM_ARG = String.raw`(?:${RM_WORD.source}|[0-9]*[<>]&?[^\s;&|()<>"'\x60]*|\$\([^;&|\n]*\))`;
+/** A GNU long option by its name or any unambiguous abbreviation of it (`--rec` is `--recursive`). */
+function rmLongOption(name: string): string {
+	return `--(?:${Array.from({ length: name.length }, (_, i) => name.slice(0, i + 1)).join("|")})`;
+}
+const RM_RECURSIVE_OR_FORCE_OPTION = String.raw`-[a-z]*[rf][a-z]*|${rmLongOption("recursive")}|${rmLongOption("force")}`;
+const RM_RECURSIVE_OR_FORCE_FLAG = new RegExp(`^(?:${RM_RECURSIVE_OR_FORCE_OPTION})$`, "iu");
 // GNU rm permutes its arguments, so a flag may stand after an operand: the words before the flag are
-// any words before `--`, not only options.
+// any words before `--`, not only options. A quoted `--` ends the options too.
 const CRITICAL_RM_PATTERN = new RegExp(
-	String.raw`\brm[ \t]+(?:(?!--(?:[ \t]|$))${RM_WORD.source}[ \t]+)*?(?:-[a-z]*[rf][a-z]*|--recursive|--force)[ \t]+` +
-		String.raw`(?:${RM_WORD.source}[ \t]+)*?(["']?)${RM_PROTECTED_TARGET.source}\1(?=["'\x60]?(?:[\s;&|()<>]|$))`,
+	String.raw`\brm[ \t]+(?:(?!(?:--|"--"|'--')(?:[ \t]|$))${RM_ARG}[ \t]+)*?(?:${RM_RECURSIVE_OR_FORCE_OPTION})[ \t]+` +
+		String.raw`(?:${RM_ARG}[ \t]+)*?(["']?)${RM_PROTECTED_TARGET.source}\1(?=["'\x60]?(?:[\s;&|()<>]|$))`,
 	"iu",
 );
 
@@ -177,7 +186,7 @@ const CRITICAL_RM_TEXT_PATTERNS = [
 	CRITICAL_RM_PATTERN,
 	// `--no-preserve-root` defeats coreutils' own refusal to recurse on `/`, so it is critical
 	// wherever it appears — including forms this list would otherwise reach only via the target.
-	/\brm\s+(?:(?!--(?:\s|$))-\S+\s+)*--no-preserve-root\b/i,
+	new RegExp(String.raw`\brm[ \t]+(?:(?!(?:--|"--"|'--')(?:[ \t]|$))${RM_ARG}[ \t]+)*?--no-preserve-root\b`, "iu"),
 	/\bsudo\s+rm\b/i, // any `sudo rm`.
 ];
 
@@ -235,7 +244,7 @@ function isCriticalRmCall(words: readonly string[]): boolean {
 			continue;
 		}
 		if (word === "--no-preserve-root") return true;
-		if (/^(?:-[a-z]*[rf][a-z]*|--recursive|--force)$/i.test(word)) recursiveOrForce = true;
+		if (RM_RECURSIVE_OR_FORCE_FLAG.test(word)) recursiveOrForce = true;
 	}
 	return recursiveOrForce && operands.some(operand => RM_PROTECTED_OPERAND.test(operand));
 }
@@ -274,6 +283,43 @@ const SHELL_LINE_COMMANDS = new Set([
 const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 
 /**
+ * The line with each backslash-newline that bash removes. Bash keeps one inside single quotes, and an
+ * escaped backslash (`\\`) before a newline does not escape it, so that newline ends the command. Inside
+ * `$'...'` a backslash escapes its next character; inside double quotes only `\` escapes a newline.
+ */
+function joinBashLineContinuations(line: string): string {
+	let out = "";
+	let quote: "'" | "$'" | '"' | undefined;
+	for (let i = 0; i < line.length; i++) {
+		const char = line.charAt(i);
+		const next = line.charAt(i + 1);
+		if (quote === "'") {
+			if (char === "'") quote = undefined;
+			out += char;
+		} else if (quote === "$'" && char === "\\") {
+			out += char + next;
+			i++;
+		} else if (char === "\\") {
+			if (next !== "\n") out += char + next;
+			i++;
+		} else if (quote === "$'" || quote === '"') {
+			if (char === (quote === '"' ? '"' : "'")) quote = undefined;
+			out += char;
+		} else {
+			if (char === "$" && next === "'") {
+				quote = "$'";
+				out += char + next;
+				i++;
+				continue;
+			}
+			if (char === "'" || char === '"') quote = char;
+			out += char;
+		}
+	}
+	return out;
+}
+
+/**
  * Whether a bash command runs a critical rm. When every simple command is judged from its words (see
  * isJudgedSimpleCommand), the rm calls are read from those words, so text quoted inside a grep pattern
  * or a commit message is not a delete. Otherwise the line may run its text, so the rm text patterns are
@@ -283,8 +329,7 @@ const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
  * quotes rm text, such as `rg 'rm -rf' /tmp/docs`, is not joined with the words after it.
  */
 function isCriticalRemoval(raw: string): boolean {
-	// Bash removes each backslash-newline before it reads a word, so `-r\<newline>f` runs as `-rf`.
-	const command = raw.replace(/\\\n/gu, "");
+	const command = joinBashLineContinuations(raw);
 	const simple = tokenizeShellSegments(command);
 	if (!UNREAD_BASH_SYNTAX.test(command) && simple.every(isJudgedSimpleCommand)) return simple.some(isCriticalRmCall);
 	return (

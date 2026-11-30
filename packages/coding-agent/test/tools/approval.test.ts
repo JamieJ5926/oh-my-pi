@@ -477,6 +477,32 @@ describe("bash critical patterns", () => {
 		expect(bashApproval("rm /tmp/x -r\\\nf / ; echo $HOME")).toEqual(CRITICAL);
 	});
 
+	it("reads a flag after a redirection or a substitution operand", () => {
+		expect(bashApproval("rm /tmp/x 2>/dev/null -rf / ; echo $HOME")).toEqual(CRITICAL);
+		expect(bashApproval("rm /tmp/x $(true) -rf / ; echo $HOME")).toEqual(CRITICAL);
+		expect(bashApproval("rm -rf $(true) / ; echo $HOME")).toEqual(CRITICAL);
+	});
+
+	it("reads a GNU long-option abbreviation of --recursive or --force", () => {
+		expect(bashApproval("rm /tmp/x --r / ; echo $HOME")).toEqual(CRITICAL);
+		expect(bashApproval("rm /tmp/x --f / ; echo $HOME")).toEqual(CRITICAL);
+	});
+
+	it("reads --no-preserve-root wherever it stands, as the judged reading does", () => {
+		expect(bashApproval("rm /tmp/x --no-preserve-root /tmp/y ; echo $HOME")).toEqual(CRITICAL);
+	});
+
+	it("does not read a quoted -- as an operand that ends the options", () => {
+		expect(bashApproval('rm "--" -rf / ; echo $HOME')).toBe("exec");
+	});
+
+	it("joins a backslash-newline only where bash does", () => {
+		// An escaped backslash before a newline leaves the newline live: the rm runs on its own line.
+		expect(bashApproval("echo x\\\\\nrm -rf /")).toEqual(CRITICAL);
+		// Inside single quotes bash keeps the backslash-newline, so nothing runs.
+		expect(bashApproval("printf 'rm -rf \\\n/' ; echo $HOME")).toBe("exec");
+	});
+
 	it("reads the word after -- as an operand, not as an option", () => {
 		expect(bashApproval("rm -- '--no-preserve-root'")).toBe("exec");
 		expect(bashApproval("rm -- -rf /")).toBe("exec");
