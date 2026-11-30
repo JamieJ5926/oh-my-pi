@@ -1,4 +1,4 @@
-import { afterAll, describe, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
 import { YAML } from "bun";
 import { reconcileYamlConfig } from "@oh-my-pi/pi-coding-agent/config/yaml-reconcile";
 
@@ -641,6 +641,15 @@ function run(f: Fixture): void {
 		});
 	}
 }
+
+describe("reconcileYamlConfig anchored empty value", () => {
+	it("keeps the anchor and every comment when a scalar fills the value", () => {
+		const src = "# top\nmodelRoles:\n  default: &chosen   # pick\n  smol: x   # s\n# end\n";
+		expect(reconcileYamlConfig(src, { modelRoles: { default: "new", smol: "x" } })).toBe(
+			"# top\nmodelRoles:\n  default: &chosen new   # pick\n  smol: x   # s\n# end\n",
+		);
+	});
+});
 
 describe("reconcileYamlConfig matrix", () => {
 	run(MAIN);

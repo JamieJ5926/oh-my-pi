@@ -234,9 +234,9 @@ function editSeq(ctx: Ctx, seq: YAMLSeq, before: unknown[], after: unknown[]): E
 function pairEdits(ctx: Ctx, pair: Pair, key: string, before: unknown, after: unknown): Edit[] {
 	if (sameValue(before, after) && !containsStaleAlias(ctx, pair.value)) return [];
 	if (isEmptyValue(ctx.src, pair)) {
-		// An empty value is written just after its colon, so a comment after the colon keeps its place.
+		// An empty value is written just after its colon, so a comment after the colon keeps its place. An anchored empty value goes through replacePair, which keeps the anchor.
 		const text = sameValue(before, after) ? undefined : inlineText(after);
-		if (text === undefined) return [replacePair(ctx, pair, key, after)];
+		if (text === undefined || anchorOf(pair.value) !== undefined) return [replacePair(ctx, pair, key, after)];
 		const at = colonAfterKey(ctx.src, pair);
 		return [{ start: at, end: at, text: ` ${text}` }];
 	}
