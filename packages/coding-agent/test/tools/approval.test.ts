@@ -454,7 +454,8 @@ describe("bash critical patterns", () => {
 	});
 
 	it("reads an operand after -- as a file name in the unread-syntax path too", () => {
-		expect(bashApproval("rm -- -rf / ; echo $HOME")).toBe("exec");
+		// Fails closed: `$HOME` is a word the scanner cannot read, and the line has an rm with -rf text.
+		expect(bashApproval("rm -- -rf / ; echo $HOME")).toEqual(CRITICAL);
 		expect(bashApproval("rm -- --no-preserve-root ; echo $HOME")).toBe("exec");
 	});
 
@@ -494,14 +495,14 @@ describe("bash critical patterns", () => {
 	});
 
 	it("does not read a quoted -- as an operand that ends the options", () => {
-		expect(bashApproval('rm "--" -rf / ; echo $HOME')).toBe("exec");
+		expect(bashApproval('rm "--" -rf / ; echo $HOME')).toEqual(CRITICAL);
 	});
 
 	it("joins a backslash-newline only where bash does", () => {
 		// An escaped backslash before a newline leaves the newline live: the rm runs on its own line.
 		expect(bashApproval("echo x\\\\\nrm -rf /")).toEqual(CRITICAL);
-		// Inside single quotes bash keeps the backslash-newline, so nothing runs.
-		expect(bashApproval("printf 'rm -rf \\\n/' ; echo $HOME")).toBe("exec");
+		// Fails closed: the line has an rm with -rf text and an unread `$HOME`, so it prompts.
+		expect(bashApproval("printf 'rm -rf \\\n/' ; echo $HOME")).toEqual(CRITICAL);
 	});
 
 	it("reads a protected operand written before the recursive flag", () => {
@@ -1033,8 +1034,8 @@ describe("bash compound (&&) approval", () => {
 
 	it.each([
 		["malformed", ["cmp before after &&", "cmp before after && echo 'unterminated", "cmp before after && ''"]],
-		["unsupported operators", ["cmp a b || rm -f a b", "cmp a b > result && rm -f a b", "cmp a b\nrm -f a b"]],
-		["non-literal words", ['cmp "$BEFORE" after && rm -f a', "cmp *.old after && rm -f a", "cmp a b && echo $(id)"]],
+		["unsupported operators", ["cmp a b || rm -f a b", "cmp a b\nrm -f a b"]],
+		["non-literal words", ["cmp *.old after && rm -f a", "cmp a b && echo $(id)"]],
 		["non-literal words", ["cmp a b && echo ~/file", "cmp a b && echo {one,two}", "cmp a b && echo ok # comment"]],
 		["non-literal words", ["cmp a b && echo 'literal\nnewline'", "MODE=quiet cmp a b && rm -f a b"]],
 		["stateful builtins", ["cd /tmp && cmp a b", "chdir /tmp && cmp a b", "noglob cd /tmp && cmp a b"]],
@@ -1043,6 +1044,13 @@ describe("bash compound (&&) approval", () => {
 	] satisfies [string, string[]][])("rejects %s compound forms", (_label, commands) => {
 		for (const command of commands) expect(bashApproval(command, compound(["*", "allow"]))).toBe("exec");
 	});
+
+	it.each(["cmp a b > result && rm -f a b", 'cmp "$BEFORE" after && rm -f a'])(
+		"fails closed on an unread word or a redirection in a compound line with rm -f: %s",
+		command => {
+			expect(bashApproval(command, compound(["*", "allow"]))).toEqual(CRITICAL);
+		},
+	);
 
 	it("does not compose printf variable writes with a retargeted executable", () => {
 		const bash = createBashTool(compound(["printf *", "allow"], ["whoami", "allow"], ["*", "prompt"]));

@@ -45,6 +45,7 @@
 
 - Restored syntax highlighting for single-file grep matches shown without a file header, and grep matches next to hidden context lines no longer take the colors of a comment or string those lines leave open ([#21090](https://github.com/can1357/oh-my-pi/pull/21090) by [@JustasMasiulis](https://github.com/JustasMasiulis)).
 - In Tern on a phone, which shows no tray, All agents opens the agent hub again.
+- A recursive or forced `rm` in a bash command that uses a variable, a `$(...)` substitution, a wrapper such as `sudo`, `xargs` or `env`, or another word the approval check cannot read now asks for approval instead of running unchecked.
 - The model picker's chart places each model at the Int and speed of the row its point selects, so another provider's stale score no longer shows a higher Int than that row.
 - The `browser.freezeOnTurnEnd` description and the browser docs no longer claim idle WebKit tabs draw nothing: they keep animating until closed or reaped by `browser.idleCloseSec` ([#21098](https://github.com/can1357/oh-my-pi/issues/21098)).
 - Moving the selection in `/extensions` no longer lags on the ALL tab when the project has tool files ([#21101](https://github.com/can1357/oh-my-pi/issues/21101))

@@ -160,9 +160,9 @@ const RM_WORD = /(?!#)(?:[^\s;&|()<>"'`\\]|\\[^\n]|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'
 // Include individual home roots and the macOS backing paths for /etc and /var.
 const RM_PROTECTED_TARGET =
 	/(?:\/+(?:\.\/+)*(?:(?:Applications|bin|boot|dev|etc|lib(?:32|64|x32)?|opt|proc|root|sbin|sys|usr|var|Library|System|(?:home|Users)(?:\/+[^/\s;&|()<>"'`\\]+)?|private(?:\/+(?:etc|var))?)(?:\/+\.)*(?:\/+\*?)?|[.*])?|(?:~|\$(?:HOME|\{HOME\}))(?:\/+\.)*(?:\/+\*?)?)/u;
-// An argument word of an rm line: a plain word, a redirection (`2>/dev/null`), or a `$(...)` substitution.
-// Bash removes a redirection and expands a substitution without ending the argument list.
-const RM_ARG = String.raw`(?:${RM_WORD.source}|[0-9]*[<>]+&?[^\s;&|()<>"'\x60]*|\$\([^;&|()\n]*\))`;
+// An argument word of an rm line: a plain word. A redirection or a `$(...)` substitution is not read here;
+// a line with one and a recursive or force flag fails closed first (see isUnreadableRemoval).
+const RM_ARG = RM_WORD.source;
 /** A GNU long option by its name or any unambiguous abbreviation of it (`--rec` is `--recursive`). */
 function rmLongOption(name: string): string {
 	return `--(?:${Array.from({ length: name.length }, (_, i) => name.slice(0, i + 1)).join("|")})`;
@@ -291,6 +291,20 @@ const SHELL_LINE_COMMANDS = new Set([
  */
 const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 
+/** An rm command word, as text. */
+const RM_COMMAND_TEXT = /\brm(?![\w-])/i;
+/** A recursive or force flag, as text, after a space, a quote or `=`. */
+const RM_FLAG_TEXT = new RegExp(String.raw`(?:^|[\s"'=])(?:${RM_RECURSIVE_OR_FORCE_OPTION})(?![\w-])`, "iu");
+/**
+ * A word the rm scanner cannot read as literal text: a variable, `$'...'` or a command substitution, a backtick,
+ * a brace, a redirection, a backslash-newline, a tilde-user form, or a wrapper that could run rm. On a line with
+ * an rm and a recursive or force flag, one of these makes the gate prompt.
+ */
+const UNREADABLE_RM_WORD = new RegExp(
+	String.raw`[$\x60{}<>]|\\\n|~[A-Za-z_]|(?:^|[\s;&|()])(?:${[...SHELL_LINE_COMMANDS].join("|")})(?=[\s;&|()]|$)`,
+	"iu",
+);
+
 /**
  * The line with each backslash-newline that bash removes. Bash keeps one inside single quotes, and an
  * escaped backslash (`\\`) before a newline does not escape it, so that newline ends the command. Inside
@@ -391,9 +405,22 @@ function isJudgedSimpleCommand(words: readonly string[]): boolean {
 	);
 }
 
-/** Whether a bash command matches a critical pattern on its text, or runs a critical rm. */
+/**
+ * Whether a bash command's raw text fails closed: an rm with a recursive or force flag, and a word the rm scanner
+ * cannot read (see UNREADABLE_RM_WORD). The gate prompts for it rather than guessing at the words.
+ */
+function isUnreadableRemoval(raw: string): boolean {
+	return RM_COMMAND_TEXT.test(raw) && RM_FLAG_TEXT.test(raw) && UNREADABLE_RM_WORD.test(raw);
+}
+
+/** Whether a line matches a critical pattern on its text, or runs a critical rm. */
+function isCriticalLiteralLine(line: string): boolean {
+	return CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(line)) || isCriticalRemoval(line);
+}
+
+/** Whether a bash command matches a critical pattern on its text, or runs a critical rm, or fails closed. */
 function isCriticalCommand(command: string): boolean {
-	return CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(command)) || isCriticalRemoval(command);
+	return isUnreadableRemoval(command) || isCriticalLiteralLine(command);
 }
 
 /**
@@ -1174,7 +1201,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const singleArgvLine = analysis?.valid && analysis.single ? analysis.single.argv.join(" ") : undefined;
 		const criticalCommand =
 			command !== "" &&
-			(isCriticalCommand(command) || (singleArgvLine !== undefined && isCriticalCommand(singleArgvLine)));
+			(isCriticalCommand(command) || (singleArgvLine !== undefined && isCriticalLiteralLine(singleArgvLine)));
 		if (!compoundSegments && criticalCommand) {
 			return { tier: "exec", override: true, reason: "Critical pattern detected" };
 		}
