@@ -200,7 +200,7 @@ const CRITICAL_RM_TEXT_PATTERNS = [
 ];
 
 /** Bash syntax the simple-command reading does not follow: a substitution, a parameter, a backtick, a redirect, a comment or a continuation. */
-const UNREAD_BASH_SYNTAX = /[`$<>#]|\\\n/;
+const UNREAD_BASH_SYNTAX = /[`$#]|[<>]\(|\\\n/;
 
 /** Commands that print, read, move or test text and never run an argument as a command line. `rg` and `git grep` are left out: `--pre` and `-O` run one. `printf` is left out: `printf -v` assigns a string that a later command can run (a zsh function, a bash hash entry). */
 const TEXT_ONLY_COMMANDS = new Set([
@@ -231,6 +231,11 @@ const TEXT_ONLY_GIT_SUBCOMMANDS = new Set(["add", "blame", "diff", "log", "show"
 
 /** Whether an rm operand is one of the protected roots that RM_PROTECTED_TARGET names. */
 const RM_PROTECTED_OPERAND = new RegExp(`^(?:${RM_PROTECTED_TARGET.source})$`, "iu");
+/**
+ * An absolute or home operand whose first component is a glob, or which has a `..` component, can resolve to a
+ * protected root, so the gate judges it as one. `/tmp/build/*` is not matched.
+ */
+const RM_UNRESOLVED_ROOT_OPERAND = /^(?:\/|~)(?:[^/]*[*?[]|.*\/\.\.(?:\/|$))/u;
 
 /**
  * Whether one simple command is a critical rm: its command word is rm, and it either passes
@@ -255,7 +260,10 @@ function isCriticalRmCall(words: readonly string[]): boolean {
 		if (word === "--no-preserve-root") return true;
 		if (RM_RECURSIVE_OR_FORCE_FLAG.test(word)) recursiveOrForce = true;
 	}
-	return recursiveOrForce && operands.some(operand => RM_PROTECTED_OPERAND.test(operand));
+	return (
+		recursiveOrForce &&
+		operands.some(operand => RM_PROTECTED_OPERAND.test(operand) || RM_UNRESOLVED_ROOT_OPERAND.test(operand))
+	);
 }
 
 /**
@@ -292,7 +300,7 @@ const SHELL_LINE_COMMANDS = new Set([
 const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 
 /** An rm command word, as text. */
-const RM_COMMAND_TEXT = /\brm(?![\w-])/i;
+const RM_COMMAND_TEXT = /(?:^|[\s;&|()`"'$\\\/])rm(?![\w.-])/i;
 /** A recursive or force flag, as text, after a space, a quote, an escape or `=`. */
 const RM_FLAG_TEXT = new RegExp(String.raw`(?:^|[\s"'=\\])(?:${RM_RECURSIVE_OR_FORCE_OPTION})(?![\w-])`, "iu");
 /**
@@ -350,6 +358,13 @@ function joinBashLineContinuations(line: string): string {
 }
 
 /**
+ * Single-quoted text is literal, so an rm or a `$` inside it is not read as code. An escaped quote opens no quote.
+ */
+function maskSingleQuoted(text: string): string {
+	return text.replace(/(?<!\\)'[^']*'/g, "''");
+}
+
+/**
  * Whether a bash command runs a critical rm. When every simple command is judged from its words (see
  * isJudgedSimpleCommand), the rm calls are read from those words, so text quoted inside a grep pattern
  * or a commit message is not a delete. Otherwise the line may run its text, so the rm text patterns are
@@ -361,7 +376,8 @@ function joinBashLineContinuations(line: string): string {
 function isCriticalRemoval(raw: string): boolean {
 	const command = joinBashLineContinuations(raw);
 	const simple = tokenizeShellSegments(command);
-	if (!UNREAD_BASH_SYNTAX.test(command) && simple.every(isJudgedSimpleCommand)) return simple.some(isCriticalRmCall);
+	if (!UNREAD_BASH_SYNTAX.test(maskSingleQuoted(command)) && simple.every(isJudgedSimpleCommand))
+		return simple.some(isCriticalRmCall);
 	return (
 		CRITICAL_RM_TEXT_PATTERNS.some(pattern => pattern.test(command)) ||
 		simple.some(words => {
@@ -411,14 +427,21 @@ function isJudgedSimpleCommand(words: readonly string[]): boolean {
  * rather than guessing at the words.
  */
 function isUnreadableRemoval(raw: string): boolean {
-	const segments = tokenizeShellSegments(joinBashLineContinuations(raw));
+	const joined = joinBashLineContinuations(raw);
+	const readSegments = tokenizeShellSegments(joined);
+	// A quoted argument of a shell line is code for that shell, so only the quoted text of other commands is masked.
+	const shellLine = readSegments.some(([name = ""]) =>
+		SHELL_LINE_COMMANDS.has(name.toLowerCase().replace(/^.*\//, "")),
+	);
+	const masked = shellLine ? joined : maskSingleQuoted(joined);
+	const segments = shellLine ? readSegments : tokenizeShellSegments(masked);
 	const commandNames = segments.map(([name = ""]) => name);
 	const unreadable =
-		UNREADABLE_RM_CHARS.test(raw) ||
+		UNREADABLE_RM_CHARS.test(masked) ||
 		commandNames.some(name => SHELL_LINE_COMMANDS.has(name.toLowerCase().replace(/^.*\//, "")));
 	if (!unreadable) return false;
-	const stripped = raw.replace(/["'\\]/g, "");
-	const literalFlag = [raw, stripped, ...segments.flat()].some(text => RM_FLAG_TEXT.test(text));
+	const stripped = masked.replace(/["'\\]/g, "");
+	const literalFlag = [masked, stripped, ...segments.flat()].some(text => RM_FLAG_TEXT.test(text));
 	// An unreadable word of a command that names rm may be the flag, so only that command's words count.
 	const unreadableRmWord = segments.some(segment => {
 		const [name = ""] = segment;
@@ -427,7 +450,7 @@ function isUnreadableRemoval(raw: string): boolean {
 		return mayBeRm && segment.some(word => UNREADABLE_RM_WORD.test(word));
 	});
 	const mayRunRm =
-		RM_COMMAND_TEXT.test(raw) ||
+		RM_COMMAND_TEXT.test(masked) ||
 		RM_COMMAND_TEXT.test(stripped) ||
 		commandNames.some(name => UNREADABLE_RM_WORD.test(name));
 	return (literalFlag || unreadableRmWord) && mayRunRm;
@@ -1221,7 +1244,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
 		const singleArgvLine = analysis?.valid && analysis.single ? analysis.single.argv.join(" ") : undefined;
 		const criticalCommand =
 			command !== "" &&
-			(isCriticalCommand(command) || (singleArgvLine !== undefined && isCriticalLiteralLine(singleArgvLine)));
+			(isCriticalCommand(command) ||
+				// The argv words are literal text, so only the literal patterns judge them; the raw command gets the rm reading.
+				(singleArgvLine !== undefined && CRITICAL_BASH_PATTERNS.some(pattern => pattern.test(singleArgvLine))));
 		if (!compoundSegments && criticalCommand) {
 			return { tier: "exec", override: true, reason: "Critical pattern detected" };
 		}
