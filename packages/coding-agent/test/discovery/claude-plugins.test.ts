@@ -665,7 +665,13 @@ describe("skill discovery containment", () => {
 			await writeFiles(realPluginRoot, {
 				"skills/linked-skill/SKILL.md": skillMd("name: linked-skill\ndescription: Inside", "INSIDE CONTENT"),
 				"skills/linked-skill/notes.md": "NOTES CONTENT\n",
+				"notes.md": "ROOT DECOY\n",
 			});
+			await writeFiles(ctx.home, { "outside-escape.md": "OUTSIDE CONTENT\n" });
+			fsSync.symlinkSync(
+				path.join(ctx.home, "outside-escape.md"),
+				path.join(realPluginRoot, "skills", "linked-skill", "escape.md"),
+			);
 			fsSync.symlinkSync(realPluginRoot, linkedPluginRoot, "dir");
 			await writeRegistry(ctx.home, { "linked@linked-market": linkedPluginRoot });
 
@@ -677,6 +683,11 @@ describe("skill discovery containment", () => {
 				skills,
 			});
 			expect(String(notes.content)).toContain("NOTES CONTENT");
+			expect(String(notes.content)).not.toContain("ROOT DECOY");
+
+			await expect(
+				new SkillProtocolHandler().resolve(parseInternalUrl("skill://linked-skill/escape.md")!, { skills }),
+			).rejects.toThrow();
 		},
 	);
 
