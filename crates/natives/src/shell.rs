@@ -254,13 +254,14 @@ impl From<CoreApprovalAndClause> for ApprovalAndClause {
 #[napi(object)]
 #[derive(Debug, Clone)]
 pub struct ApprovalTreeCommand {
-	pub argv:    Vec<String>,
-	pub literal: bool,
+	pub argv:         Vec<String>,
+	pub literal:      bool,
+	pub name_literal: bool,
 }
 
 impl From<CoreTreeCommand> for ApprovalTreeCommand {
 	fn from(v: CoreTreeCommand) -> Self {
-		Self { argv: v.argv, literal: v.literal }
+		Self { argv: v.argv, literal: v.literal, name_literal: v.name_literal }
 	}
 }
 

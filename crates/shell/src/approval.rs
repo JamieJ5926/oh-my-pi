@@ -58,9 +58,11 @@ pub struct ApprovalAndClause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeCommand {
 	/// The decoded words, quotes removed; an empty word is kept.
-	pub argv:    Vec<String>,
+	pub argv:         Vec<String>,
 	/// True when every word is literal text, so `argv` is exactly what runs.
-	pub literal: bool,
+	pub literal:      bool,
+	/// True when the command name is literal text (or there is no name), so the program that runs is known.
+	pub name_literal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -675,11 +677,13 @@ impl SegmentCollector {
 	}
 
 	fn collect_command(&mut self, cmd: Command<'_>, src: &str, depth: usize) {
+		let first_entry = self.tree.len();
 		match cmd.kind() {
 			CommandKind::Simple(simple) => {
 				let (leading, ordered) = partition_simple_args(simple);
 				// A leading NAME=value is never literal argv: its value can run as a command line.
 				let mut literal = leading.is_empty();
+				let mut name_literal = true;
 				let mut argv = Vec::new();
 				let mut raw_assigns = Vec::new();
 				let mut decoded_assigns = Vec::new();
@@ -700,6 +704,9 @@ impl SegmentCollector {
 						SimpleArg::Word(word) => {
 							let d = WordDecoder::decode(word, src, false);
 							literal &= d.strictly_literal && d.expansion_free;
+							if argv.is_empty() {
+								name_literal = d.strictly_literal && d.expansion_free;
+							}
 							if !d.text.is_empty() {
 								word_tokens.push(d.text.clone());
 							}
@@ -709,6 +716,9 @@ impl SegmentCollector {
 						SimpleArg::Assign(assign) => {
 							let d = decode_assign_word(assign, src);
 							literal = false;
+							if argv.is_empty() {
+								name_literal = false;
+							}
 							if !d.text.is_empty() {
 								word_tokens.push(d.text.clone());
 							}
@@ -717,11 +727,7 @@ impl SegmentCollector {
 						},
 					}
 				}
-				// A redirect writes a file that a later command can run (a git hook), so the line is not literal.
-				if !cmd.redirs().is_empty() {
-					literal = false;
-				}
-				self.tree.push(TreeCommand { argv, literal });
+				self.tree.push(TreeCommand { argv, literal, name_literal });
 				if !cmd.redirs().is_empty() {
 					let raw_cmd = span_text(src, cmd.span()).trim();
 					if !raw_cmd.is_empty() {
@@ -823,6 +829,12 @@ impl SegmentCollector {
 
 		for redir in cmd.redirs() {
 			self.collect_redir_nested(redir, src, depth);
+		}
+		// A redirect writes a file that a later command can run (a git hook), so no command under it is literal.
+		if !cmd.redirs().is_empty() {
+			for entry in &mut self.tree[first_entry..] {
+				entry.literal = false;
+			}
 		}
 	}
 
