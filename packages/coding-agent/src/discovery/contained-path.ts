@@ -55,21 +55,20 @@ export async function isContainedResolved(realBase: string, target: string): Pro
 }
 
 /**
- * Whether a path a plugin package supplies stays inside that package's root: lexically as given, and,
- * when the target exists, after resolving symlinks against the root's resolved path. The root is taken
- * as given so a root reached through a symlinked ancestor still matches its own children. A missing
- * target passes (the caller's existence check decides); any other resolution error fails closed.
+ * Resolves a path a plugin package supplies and returns its real location only when that location stays
+ * inside the package root. The target must also sit lexically inside the root as given, so a root reached
+ * through a symlinked ancestor still matches its own children. A target or root that cannot be resolved,
+ * a dangling link, and a target that resolves outside the root all return `null`: the caller reads the
+ * returned path, never the unresolved one, so the checked path is the one that is read.
  */
-export async function isWithinPluginRoot(rootPath: string, target: string): Promise<boolean> {
-	if (!pathIsWithinLexical(rootPath, target)) return false;
-	let real: string;
+export async function resolveWithinPluginRoot(rootPath: string, target: string): Promise<string | null> {
+	if (!pathIsWithinLexical(rootPath, target)) return null;
 	try {
-		real = await fs.promises.realpath(target);
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT";
+		const [realRoot, realTarget] = await Promise.all([fs.promises.realpath(rootPath), fs.promises.realpath(target)]);
+		return pathIsWithinLexical(realRoot, realTarget) ? realTarget : null;
+	} catch {
+		return null;
 	}
-	const realRoot = (await realpathIfExists(rootPath)) ?? rootPath;
-	return pathIsWithinLexical(realRoot, real);
 }
 
 /**

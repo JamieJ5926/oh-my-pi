@@ -35,7 +35,7 @@ import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { normalizeToolNames } from "../tools/builtin-names";
 
-import { isWithinPluginRoot, realpathIfExists, resolveContainedPath } from "./contained-path";
+import { realpathIfExists, resolveContainedPath, resolveWithinPluginRoot } from "./contained-path";
 import { buildPluginDirRoot } from "./plugin-dir-roots";
 
 /**
@@ -400,9 +400,9 @@ export async function scanSkillsFromDir(
 		}
 		return { items, warnings };
 	}
-	const loadSkill = async (skillPath: string) => {
+	const loadSkill = async (skillPath: string, readPath: string) => {
 		try {
-			const content = await readFile(skillPath);
+			const content = await readFile(readPath);
 			if (!content) return;
 			const { frontmatter, body } = parseFrontmatter(content, { source: skillPath });
 			if (frontmatter.enabled === false) {
@@ -433,28 +433,32 @@ export async function scanSkillsFromDir(
 		}
 	};
 
-	const isLoadableSkillFile = async (skillPath: string): Promise<boolean> => {
-		if (!fs.existsSync(skillPath)) return false;
-		if (options.pluginRoot !== undefined && !(await isWithinPluginRoot(options.pluginRoot, skillPath))) {
-			warnings.push(`Skipping skill at ${skillPath}: SKILL.md resolves outside plugin root`);
-			return false;
+	// The path to read for a candidate `SKILL.md`, or `null` to skip it. With a plugin root the read goes
+	// to the resolved path that passed the containment check.
+	const readableSkillPath = async (skillPath: string): Promise<string | null> => {
+		if (options.pluginRoot === undefined) return fs.existsSync(skillPath) ? skillPath : null;
+		const real = await resolveWithinPluginRoot(options.pluginRoot, skillPath);
+		if (real === null && fs.existsSync(skillPath)) {
+			warnings.push(`Skipping skill at ${skillPath}: SKILL.md does not resolve inside plugin root`);
 		}
-		return true;
+		return real;
 	};
 
 	const work: Promise<void>[] = [];
 	if (options.includeSelf) {
 		const selfSkillPath = path.join(dir, "SKILL.md");
-		if (await isLoadableSkillFile(selfSkillPath)) {
-			work.push(loadSkill(selfSkillPath));
+		const readPath = await readableSkillPath(selfSkillPath);
+		if (readPath !== null) {
+			work.push(loadSkill(selfSkillPath, readPath));
 		}
 	}
 	for (const entry of entries) {
 		if (entry.name.startsWith(".")) continue;
 		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 		const skillPath = path.join(dir, entry.name, "SKILL.md");
-		if (await isLoadableSkillFile(skillPath)) {
-			work.push(loadSkill(skillPath));
+		const readPath = await readableSkillPath(skillPath);
+		if (readPath !== null) {
+			work.push(loadSkill(skillPath, readPath));
 		}
 	}
 	await Promise.all(work);
