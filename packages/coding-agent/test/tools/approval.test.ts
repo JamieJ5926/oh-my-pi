@@ -496,6 +496,7 @@ describe("bash critical patterns", () => {
 		'eval "echo; sudo" rm x',
 		"./wrapper rm -rf /",
 		"strace -f rm -rf /",
+		"rm -rf /ETC",
 	])("keeps refusing a real delete: %s", command => {
 		expect(bashApproval(command)).toEqual({
 			tier: "exec",
