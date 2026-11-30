@@ -3905,6 +3905,22 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
+	fn reset_hard_keeps_a_local_exec_bit_edit_when_filemode_is_off() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let (temp, repo) = fixture();
+		git(temp.path(), &["config", "core.filemode", "false"]);
+		// Git ignores exec-bit edits with core.filemode off, so a reset to HEAD leaves a
+		// locally chmod'ed tracked file as it is.
+		fs::set_permissions(temp.path().join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+		repo.reset(ResetMode::Hard, None).unwrap();
+
+		let mode = fs::metadata(temp.path().join("a")).unwrap().permissions().mode();
+		assert_eq!(mode & 0o111, 0o111, "reset --hard rewrote a's local exec bit to its index mode");
+	}
+
+	#[cfg(unix)]
+	#[test]
 	fn set_executable_bit_gives_a_write_only_file_an_owner_that_can_run_it() {
 		use std::os::unix::fs::PermissionsExt;
 
