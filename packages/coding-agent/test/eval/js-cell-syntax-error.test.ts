@@ -104,6 +104,41 @@ describe("cell syntax error position", () => {
 				" ".repeat(13) +
 				"^\nThe backtick at line 2, column 3 closes the template literal before it; escape a backtick inside the template as \\`.",
 		],
+		[
+			"a line comment holding backticks before the early close",
+			"const a = 1; // a `comment`\nconst t = `x`y;\nconst b = ;",
+			"Unexpected token (line 3, column 11)\n1 | const a = 1; // a `comment`\n2 | const t = `x`y;\n3 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^\nThe backtick at line 2, column 13 closes the template literal before it; escape a backtick inside the template as \\`.",
+		],
+		[
+			"a block comment holding backticks before the early close",
+			"/* `a` */ const t = `x`y;\nconst b = ;",
+			"Unexpected token (line 2, column 11)\n1 | /* `a` */ const t = `x`y;\n2 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^\nThe backtick at line 1, column 23 closes the template literal before it; escape a backtick inside the template as \\`.",
+		],
+		[
+			"a double-quoted string holding a backtick before the early close",
+			'const s = "a`b"; const t = `x`y;\nconst b = ;',
+			"Unexpected token (line 2, column 11)\n1 | const s = \"a`b\"; const t = `x`y;\n2 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^\nThe backtick at line 1, column 30 closes the template literal before it; escape a backtick inside the template as \\`.",
+		],
+		[
+			"a single-quoted string with an escaped quote holding backticks before the early close",
+			"const s = 'it\\'s `q`'; const t = `x`y;\nconst b = ;",
+			"Unexpected token (line 2, column 11)\n1 | const s = 'it\\'s `q`'; const t = `x`y;\n2 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^\nThe backtick at line 1, column 36 closes the template literal before it; escape a backtick inside the template as \\`.",
+		],
+		[
+			"a stray backtick after an if header whose slash starts a regex",
+			"if (x) /`/.test(s);\nconst t = `a`b;\nconst b = ;",
+			"Unexpected token (line 3, column 11)\n1 | if (x) /`/.test(s);\n2 | const t = `a`b;\n3 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^\nThe backtick at line 2, column 13 closes the template literal before it; escape a backtick inside the template as \\`.",
+		],
 		["an error Babel recovers from", "break;", "Unsyntactic break. (line 1, column 1)\n1 | break;\n  | ^"],
 		// `汉` takes two terminal columns, so the caret pad is "const " (6) + 2 + " = " (3) = 11 spaces.
 		[

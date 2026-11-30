@@ -212,7 +212,7 @@ const HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
 /**
  * Index of the first backtick before `before` that closes an untagged template literal and is
- * followed directly by a name other than the `in` and `instanceof` operators. Valid JavaScript
+ * followed directly by a name other than the `in`, `instanceof`, `as` and `satisfies` operators. Valid JavaScript
  * does not put such a name right after a template, so this is the usual sign of a raw backtick in
  * authored text (a shell command substitution, say) that ended the template early. The first such
  * backtick is the cause: a later one closes a template that the raw backtick left open. Scans code,
