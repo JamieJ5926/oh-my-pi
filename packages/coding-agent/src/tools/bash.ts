@@ -162,7 +162,7 @@ const RM_PROTECTED_TARGET =
 	/(?:\/+(?:\.\/+)*(?:(?:Applications|bin|boot|dev|etc|lib(?:32|64|x32)?|opt|proc|root|sbin|sys|usr|var|Library|System|(?:home|Users)(?:\/+[^/\s;&|()<>"'`\\]+)?|private(?:\/+(?:etc|var))?)(?:\/+\.)*(?:\/+\*?)?|[.*])?|(?:~|\$(?:HOME|\{HOME\}))(?:\/+\.)*(?:\/+\*?)?)/u;
 // An argument word of an rm line: a plain word, a redirection (`2>/dev/null`), or a `$(...)` substitution.
 // Bash removes a redirection and expands a substitution without ending the argument list.
-const RM_ARG = String.raw`(?:${RM_WORD.source}|[0-9]*[<>]&?[^\s;&|()<>"'\x60]*|\$\([^;&|\n]*\))`;
+const RM_ARG = String.raw`(?:${RM_WORD.source}|[0-9]*[<>]+&?[^\s;&|()<>"'\x60]*|\$\([^;&|()\n]*\))`;
 /** A GNU long option by its name or any unambiguous abbreviation of it (`--rec` is `--recursive`). */
 function rmLongOption(name: string): string {
 	return `--(?:${Array.from({ length: name.length }, (_, i) => name.slice(0, i + 1)).join("|")})`;
@@ -171,6 +171,10 @@ const RM_RECURSIVE_OR_FORCE_OPTION = String.raw`-[a-z]*[rf][a-z]*|${rmLongOption
 const RM_RECURSIVE_OR_FORCE_FLAG = new RegExp(`^(?:${RM_RECURSIVE_OR_FORCE_OPTION})$`, "iu");
 // GNU rm permutes its arguments, so a flag may stand after an operand: the words before the flag are
 // any words before `--`, not only options. A quoted `--` ends the options too.
+/** An rm argument before the end-of-options marker: a bare `--` or a quoted one ends the options. */
+const RM_BEFORE_END_OF_OPTIONS = String.raw`(?:(?!(?:--|"--"|'--')(?:[ \t]|$))${RM_ARG}[ \t]+)`;
+const RM_FLAG_WORD = String.raw`(?:${RM_RECURSIVE_OR_FORCE_OPTION})(?=[\s;&|()<>\x60]|$)`;
+const RM_TARGET_WORD = String.raw`["']?${RM_PROTECTED_TARGET.source}["']?(?=[\s;&|()<>\x60]|$)`;
 const CRITICAL_RM_PATTERN = new RegExp(
 	String.raw`\brm[ \t]+(?:(?!(?:--|"--"|'--')(?:[ \t]|$))${RM_ARG}[ \t]+)*?(?:${RM_RECURSIVE_OR_FORCE_OPTION})[ \t]+` +
 		String.raw`(?:${RM_ARG}[ \t]+)*?(["']?)${RM_PROTECTED_TARGET.source}\1(?=["'\x60]?(?:[\s;&|()<>]|$))`,
@@ -184,6 +188,11 @@ const CRITICAL_RM_PATTERN = new RegExp(
 const CRITICAL_RM_TEXT_PATTERNS = [
 	// Recursive/forced removal of the filesystem, system-directory, or home roots.
 	CRITICAL_RM_PATTERN,
+	// The same with the protected operand before the flag: GNU rm permutes its arguments, so `rm /etc /tmp/x -rf` deletes.
+	new RegExp(
+		String.raw`\brm[ \t]+${RM_BEFORE_END_OF_OPTIONS}*?(?:${RM_FLAG_WORD}[ \t]+${RM_BEFORE_END_OF_OPTIONS}*?${RM_TARGET_WORD}|${RM_TARGET_WORD}[ \t]+${RM_BEFORE_END_OF_OPTIONS}*?${RM_FLAG_WORD})`,
+		"iu",
+	),
 	// `--no-preserve-root` defeats coreutils' own refusal to recurse on `/`, so it is critical
 	// wherever it appears — including forms this list would otherwise reach only via the target.
 	new RegExp(String.raw`\brm[ \t]+(?:(?!(?:--|"--"|'--')(?:[ \t]|$))${RM_ARG}[ \t]+)*?--no-preserve-root\b`, "iu"),
@@ -290,10 +299,14 @@ const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 function joinBashLineContinuations(line: string): string {
 	let out = "";
 	let quote: "'" | "$'" | '"' | undefined;
+	let comment = false;
 	for (let i = 0; i < line.length; i++) {
 		const char = line.charAt(i);
 		const next = line.charAt(i + 1);
-		if (quote === "'") {
+		if (comment) {
+			if (char === "\n") comment = false;
+			out += char;
+		} else if (quote === "'") {
 			if (char === "'") quote = undefined;
 			out += char;
 		} else if (quote === "$'" && char === "\\") {
@@ -306,6 +319,11 @@ function joinBashLineContinuations(line: string): string {
 			if (char === (quote === '"' ? '"' : "'")) quote = undefined;
 			out += char;
 		} else {
+			if (char === "#" && (out === "" || /[\s;&|(]$/u.test(out))) {
+				comment = true;
+				out += char;
+				continue;
+			}
 			if (char === "$" && next === "'") {
 				quote = "$'";
 				out += char + next;

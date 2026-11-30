@@ -479,6 +479,7 @@ describe("bash critical patterns", () => {
 
 	it("reads a flag after a redirection or a substitution operand", () => {
 		expect(bashApproval("rm /tmp/x 2>/dev/null -rf / ; echo $HOME")).toEqual(CRITICAL);
+		expect(bashApproval("rm /tmp/x 2>>/dev/null -rf / ; echo $HOME")).toEqual(CRITICAL);
 		expect(bashApproval("rm /tmp/x $(true) -rf / ; echo $HOME")).toEqual(CRITICAL);
 		expect(bashApproval("rm -rf $(true) / ; echo $HOME")).toEqual(CRITICAL);
 	});
@@ -501,6 +502,14 @@ describe("bash critical patterns", () => {
 		expect(bashApproval("echo x\\\\\nrm -rf /")).toEqual(CRITICAL);
 		// Inside single quotes bash keeps the backslash-newline, so nothing runs.
 		expect(bashApproval("printf 'rm -rf \\\n/' ; echo $HOME")).toBe("exec");
+	});
+
+	it("reads a protected operand written before the recursive flag", () => {
+		expect(bashApproval("rm /etc /tmp/x -rf; echo $HOME")).toEqual(CRITICAL);
+	});
+
+	it("does not carry an apostrophe in a comment into the next command's quoting", () => {
+		expect(bashApproval("echo ok # it's a comment\nrm /tmp/x -r\\\nf /etc; echo $HOME")).toEqual(CRITICAL);
 	});
 
 	it("reads the word after -- as an operand, not as an option", () => {
