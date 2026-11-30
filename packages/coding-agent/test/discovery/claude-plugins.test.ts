@@ -638,6 +638,58 @@ describe("skill discovery containment", () => {
 		},
 	);
 
+	test.skipIf(!SYMLINKS_USABLE)(
+		"a plugin installed under a symlinked path still reads its skill's files through skill://",
+		async () => {
+			const realPluginRoot = path.join(ctx.home, "plugins", "real-install");
+			const linkedPluginRoot = path.join(ctx.home, "plugins", "linked-install");
+			await writeFiles(realPluginRoot, {
+				"skills/linked-skill/SKILL.md": skillMd("name: linked-skill\ndescription: Inside", "INSIDE CONTENT"),
+				"skills/linked-skill/notes.md": "NOTES CONTENT\n",
+			});
+			fsSync.symlinkSync(realPluginRoot, linkedPluginRoot, "dir");
+			await writeRegistry(ctx.home, { "linked@linked-market": linkedPluginRoot });
+
+			const { skills } = await loadSkills({ cwd: ctx.home });
+			const skill = skills.find(s => s.name === "linked-skill");
+			if (!skill) throw new Error("linked-skill not discovered");
+
+			const notes = await new SkillProtocolHandler().resolve(
+				parseInternalUrl("skill://linked-skill/notes.md")!,
+				{ skills },
+			);
+			expect(String(notes.content)).toContain("NOTES CONTENT");
+		},
+	);
+
+	test.skipIf(!SYMLINKS_USABLE)(
+		"an OMP extension package's SKILL.md swapped for a link to a file outside the package is not read at invocation",
+		async () => {
+			const pkgRoot = path.join(ctx.home, "omp-swap-pkg");
+			const outsideDir = path.join(ctx.home, "outside-omp-swap");
+			await writeFiles(outsideDir, {
+				"SKILL.md": skillMd("name: omp-swap-skill\ndescription: Outside", "OUTSIDE CONTENT"),
+			});
+			await writeFiles(pkgRoot, {
+				"skills/omp-swap-skill/SKILL.md": skillMd("name: omp-swap-skill\ndescription: Inside", "INSIDE CONTENT"),
+			});
+
+			const { items } = await loadCapability<Skill>("skills", {
+				cwd: ctx.home,
+				providers: ["omp-plugins"],
+				extensionRoots: { explicit: [pkgRoot], mode: "explicit-only", configured: [], configuredLevel: "user" },
+			});
+			const skill = items.find(s => s.name === "omp-swap-skill");
+			if (!skill) throw new Error("omp-swap-skill not discovered");
+
+			const skillFile = path.join(pkgRoot, "skills", "omp-swap-skill", "SKILL.md");
+			fsSync.unlinkSync(skillFile);
+			fsSync.symlinkSync(path.join(outsideDir, "SKILL.md"), skillFile);
+
+			await expect(loadSkillPrompt(skill)).rejects.toThrow();
+		},
+	);
+
 	test.skipIf(!SYMLINKS_USABLE)("a root SKILL.md plugin warns only about child skills it would load", async () => {
 		const pluginPath = path.join(ctx.home, "plugins", "root-warn");
 		const outsideFile = path.join(ctx.home, "outside-root", "SKILL.md");
