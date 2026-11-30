@@ -55,7 +55,7 @@ export async function shellMounts(context: ResolveContext, tier: ToolTier): Prom
 		// A namespaced skill (`<plugin>/<name>`) spans two URL segments.
 		const url = `skill://${skill.name.split("/").map(encodeURIComponent).join("/")}`;
 		script += mount("-r ", url, skill.baseDir);
-		script += mount("-r -e ", url, skill.filePath);
+		script += mount("-r -e ", url, skill.readPath ?? skill.filePath);
 	}
 	for (const attachment of context.session?.getImageAttachments?.() ?? []) {
 		script += mount("-r -e ", attachment.uri, attachment.sourcePath);
