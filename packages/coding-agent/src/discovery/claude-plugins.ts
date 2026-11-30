@@ -271,10 +271,10 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 					providerId: PROVIDER_ID,
 					level: root.scope,
 					includeSelf: true,
+					selfOnly: true,
 					origin: root.origin,
 					pluginName: root.plugin,
 				});
-				rootResult.items = rootResult.items.filter(item => item.path === rootSkillPath);
 				return {
 					scanResults: [withPluginRoot(rootResult, root.path)],
 					resolveWarnings,

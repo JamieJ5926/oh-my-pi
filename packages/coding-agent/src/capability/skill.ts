@@ -39,6 +39,12 @@ export interface Skill {
 	name: string;
 	/** Absolute path to skill file */
 	path: string;
+	/**
+	 * Path the instruction body is read from: the filesystem-resolved path that passed plugin-root
+	 * containment at discovery. Reads use it rather than `path`, so a link retargeted after discovery
+	 * is not followed.
+	 */
+	readPath?: string;
 	/** Skill content (markdown) */
 	content: string;
 	/** Parsed frontmatter */

@@ -109,7 +109,7 @@ async function skillTargetPath(
 ): Promise<SkillTarget> {
 	let resolvedPath: string;
 	if (!urlPath || urlPath === "/") {
-		resolvedPath = path.resolve(directory ? skill.baseDir : skill.filePath);
+		resolvedPath = path.resolve(directory ? skill.baseDir : (skill.readPath ?? skill.filePath));
 	} else {
 		const relativePath = decodeURIComponent(urlPath.slice(1));
 		validateRelativePath(relativePath, "skill");

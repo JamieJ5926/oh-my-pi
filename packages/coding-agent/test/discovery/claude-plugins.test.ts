@@ -7,6 +7,8 @@ import type { Skill } from "@oh-my-pi/pi-coding-agent/capability/skill";
 import { listClaudePluginRoots, parseClaudePluginsRegistry } from "@oh-my-pi/pi-coding-agent/discovery/helpers";
 import { loadSkillPromptBody, loadSkills } from "@oh-my-pi/pi-coding-agent/extensibility/skills";
 import { loadSlashCommands } from "@oh-my-pi/pi-coding-agent/extensibility/slash-commands";
+import { parseInternalUrl } from "@oh-my-pi/pi-coding-agent/internal-urls/parse";
+import { SkillProtocolHandler } from "@oh-my-pi/pi-coding-agent/internal-urls/skill-protocol";
 import { logger } from "@oh-my-pi/pi-utils";
 import "@oh-my-pi/pi-coding-agent/discovery/claude-plugins";
 import {
@@ -252,7 +254,9 @@ describe("skill discovery containment", () => {
 		async () => {
 			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "swap-market", "swap", "1.0.0");
 			const outsideDir = path.join(ctx.home, "outside");
-			await writeFiles(outsideDir, { "SKILL.md": skillMd("name: swap-skill\ndescription: Outside", "OUTSIDE CONTENT") });
+			await writeFiles(outsideDir, {
+				"SKILL.md": skillMd("name: swap-skill\ndescription: Outside", "OUTSIDE CONTENT"),
+			});
 			await writeFiles(pluginRoot, {
 				"shared/inside.md": skillMd("name: swap-skill\ndescription: Inside", "INSIDE CONTENT"),
 			});
@@ -271,28 +275,29 @@ describe("skill discovery containment", () => {
 			const body = await loadSkillPromptBody(skill);
 			expect(body).not.toContain("OUTSIDE CONTENT");
 			expect(body).toContain("INSIDE CONTENT");
+
+			const resolved = await new SkillProtocolHandler().resolve(parseInternalUrl("skill://swap-skill")!, { skills });
+			expect(String(resolved.content)).not.toContain("OUTSIDE CONTENT");
+			expect(String(resolved.content)).toContain("INSIDE CONTENT");
 		},
 	);
 
-	test.skipIf(!SYMLINKS_USABLE)(
-		"a root SKILL.md plugin warns only about child skills it would load",
-		async () => {
-			const pluginPath = path.join(ctx.home, "plugins", "root-warn");
-			const outsideFile = path.join(ctx.home, "outside-root", "SKILL.md");
-			await writeFiles(path.dirname(outsideFile), {
-				"SKILL.md": skillMd("name: outside-child\ndescription: Outside"),
-			});
-			await writeFiles(pluginPath, { "SKILL.md": skillMd("name: root-warn\ndescription: Root skill") });
-			fs.mkdirSync(path.join(pluginPath, "escaped"));
-			fs.symlinkSync(outsideFile, path.join(pluginPath, "escaped", "SKILL.md"));
-			await writeRegistry(ctx.home, { "root-warn@test-market": pluginPath });
+	test.skipIf(!SYMLINKS_USABLE)("a root SKILL.md plugin warns only about child skills it would load", async () => {
+		const pluginPath = path.join(ctx.home, "plugins", "root-warn");
+		const outsideFile = path.join(ctx.home, "outside-root", "SKILL.md");
+		await writeFiles(path.dirname(outsideFile), {
+			"SKILL.md": skillMd("name: outside-child\ndescription: Outside"),
+		});
+		await writeFiles(pluginPath, { "SKILL.md": skillMd("name: root-warn\ndescription: Root skill") });
+		fs.mkdirSync(path.join(pluginPath, "escaped"));
+		fs.symlinkSync(outsideFile, path.join(pluginPath, "escaped", "SKILL.md"));
+		await writeRegistry(ctx.home, { "root-warn@test-market": pluginPath });
 
-			const result = await loadCapability<Skill>("skills", { cwd: ctx.home });
-			expect(result.all.map(s => s.name)).toContain("root-warn");
-			expect(result.all.map(s => s.name)).not.toContain("outside-child");
-			expect(result.warnings.filter(w => w.includes("escaped"))).toEqual([]);
-		},
-	);
+		const result = await loadCapability<Skill>("skills", { cwd: ctx.home });
+		expect(result.all.map(s => s.name)).toContain("root-warn");
+		expect(result.all.map(s => s.name)).not.toContain("outside-child");
+		expect(result.warnings.filter(w => w.includes("escaped"))).toEqual([]);
+	});
 
 	test.skipIf(!SYMLINKS_USABLE)(
 		"an OMP extension package's skills dir symlinked to a skill outside the package is not loaded",

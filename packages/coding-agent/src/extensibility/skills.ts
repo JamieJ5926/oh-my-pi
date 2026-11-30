@@ -43,6 +43,11 @@ export interface Skill {
 	name: string;
 	description: string;
 	filePath: string;
+	/**
+	 * Path the instruction body is read from: the filesystem-resolved path that passed plugin-root
+	 * containment at discovery. Defaults to `filePath` when discovery did not record one.
+	 */
+	readPath?: string;
 	baseDir: string;
 	source: string;
 	/**
@@ -277,6 +282,7 @@ export async function loadSkillsFromDir(options: LoadSkillsFromDirOptions): Prom
 			description: typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "",
 			filePath: capSkill.path,
 			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
+			...(capSkill.readPath !== undefined && { readPath: capSkill.readPath }),
 			source: options.source,
 			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
 			...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
@@ -464,6 +470,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 			name: capSkill.name,
 			description: typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "",
 			filePath: capSkill.path,
+			...(capSkill.readPath !== undefined && { readPath: capSkill.readPath }),
 			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 			source: `${capSkill._source.provider}:${capSkill.level}`,
 			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
@@ -508,6 +515,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 					description:
 						typeof capSkill.frontmatter?.description === "string" ? capSkill.frontmatter.description : "",
 					filePath: capSkill.path,
+					...(capSkill.readPath !== undefined && { readPath: capSkill.readPath }),
 					baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 					source: "custom:user",
 					...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
@@ -592,6 +600,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 			name: capSkill.name,
 			description: sanitizeManagedDescription(rawDescription),
 			filePath: capSkill.path,
+			...(capSkill.readPath !== undefined && { readPath: capSkill.readPath }),
 			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 			source: `${capSkill._source.provider}:${capSkill.level}`,
 			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
@@ -848,11 +857,12 @@ export type SkillInvocationKind = "user" | "autoload";
 export type SkillPromptInput = Pick<ParsedSkillInvocation, "args"> & Partial<Pick<ParsedSkillInvocation, "prompt">>;
 
 /** Read a skill's instruction body before rendering user-provided arguments. */
-export async function loadSkillPromptBody(skill: Pick<Skill, "filePath" | "pluginRoot">): Promise<string> {
-	const content = await Bun.file(skill.filePath).text();
+export async function loadSkillPromptBody(skill: Pick<Skill, "filePath" | "readPath" | "pluginRoot">): Promise<string> {
+	const readPath = skill.readPath ?? skill.filePath;
+	const content = await Bun.file(readPath).text();
 	// Only the body is used: keep HTML comments (`repair: false`) and leave YAML
 	// diagnostics to the loader, which already parsed this frontmatter.
-	let body = parseFrontmatter(content, { source: skill.filePath, repair: false, level: "off" }).body.trim();
+	let body = parseFrontmatter(content, { source: readPath, repair: false, level: "off" }).body.trim();
 	// Claude Code parity (#20165): plugin skills resolve ${CLAUDE_PLUGIN_ROOT} /
 	// ${OMP_PLUGIN_ROOT} in the Markdown body when the content is loaded.
 	if (skill.pluginRoot !== undefined) body = substitutePluginRoot(body, skill.pluginRoot);
@@ -873,7 +883,7 @@ export interface LoadedSkillPrompt {
  * with it.
  */
 export async function loadSkillPrompt(
-	skill: Pick<Skill, "name" | "filePath" | "baseDir">,
+	skill: Pick<Skill, "name" | "filePath" | "readPath" | "baseDir">,
 	source?: SkillRediscoverySource,
 ): Promise<LoadedSkillPrompt> {
 	const host = source?.skillRediscoveryHost?.();

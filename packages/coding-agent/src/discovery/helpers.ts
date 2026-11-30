@@ -360,6 +360,11 @@ export interface ScanSkillsFromDirOptions {
 	 */
 	pluginRoot?: string;
 	/**
+	 * When true, scan only the `SKILL.md` directly under `dir` (requires `includeSelf`) and skip the
+	 * `<dir>/<name>/SKILL.md` children, so no child is read or warned about. Default `false`.
+	 */
+	selfOnly?: boolean;
+	/**
 	 * Registry/CLI origin of the plugin root supplying these skills (`omp`, `plugin-dir`),
 	 * forwarded to {@link SourceMeta.origin}.
 	 */
@@ -423,6 +428,7 @@ export async function scanSkillsFromDir(
 			items.push({
 				name,
 				path: skillPath,
+				readPath,
 				content: body,
 				frontmatter: frontmatter as SkillFrontmatter,
 				level,
@@ -452,7 +458,7 @@ export async function scanSkillsFromDir(
 			work.push(loadSkill(selfSkillPath, readPath));
 		}
 	}
-	for (const entry of entries) {
+	for (const entry of options.selfOnly ? [] : entries) {
 		if (entry.name.startsWith(".")) continue;
 		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 		const skillPath = path.join(dir, entry.name, "SKILL.md");
