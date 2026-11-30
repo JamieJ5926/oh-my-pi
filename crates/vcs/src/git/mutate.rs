@@ -2029,6 +2029,14 @@ fn checkout_tree(
 	}
 	let progress = gix::progress::Discard;
 	let interrupt = std::sync::atomic::AtomicBool::new(false);
+	// Git leaves a file's local exec bit alone when its bytes match the index, so keep
+	// those modes across the checkout, which would otherwise set the index bit.
+	#[cfg(unix)]
+	let local_modes = if exec_bits {
+		Vec::new()
+	} else {
+		unchanged_content_modes(owner.root(), repo, &target)?
+	};
 	gix::worktree::state::checkout(
 		&mut target,
 		owner.root(),
@@ -2043,6 +2051,8 @@ fn checkout_tree(
 		opts,
 	)
 	.map_err(|e| Error::backend("git checkout", with_causes(&e)))?;
+	#[cfg(unix)]
+	restore_modes(&local_modes)?;
 	target
 		.write(INDEX_WRITE)
 		.map_err(|e| Error::backend("git checkout", e))
@@ -2265,10 +2275,8 @@ fn set_index_executable_bits(
 #[cfg(unix)]
 fn set_executable_bit(root: &Path, path: &Path, executable: bool) -> std::io::Result<()> {
 	use std::os::unix::fs::PermissionsExt;
-	for dir in path.ancestors().skip(1).take_while(|dir| *dir != root) {
-		if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
-			return Ok(());
-		}
+	if !parents_stay_under(root, path) {
+		return Ok(());
 	}
 	let Ok(meta) = fs::symlink_metadata(path) else {
 		return Ok(());
@@ -2285,6 +2293,67 @@ fn set_executable_bit(root: &Path, path: &Path, executable: bool) -> std::io::Re
 	};
 	if wanted != current {
 		fs::set_permissions(path, fs::Permissions::from_mode(wanted))?;
+	}
+	Ok(())
+}
+
+/// Whether every directory between `path` and `root` is a real directory, so a
+/// read or chmod of `path` stays under `root`.
+#[cfg(unix)]
+fn parents_stay_under(root: &Path, path: &Path) -> bool {
+	path.ancestors()
+		.skip(1)
+		.take_while(|dir| *dir != root)
+		.all(|dir| fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()))
+}
+
+/// The local mode of each regular file under `root` whose bytes already match its
+/// index entry but whose executable bit differs from it. Such a file keeps its local
+/// bit on checkout and reset with `core.filemode` off, as git does; the caller
+/// restores the modes recorded here after the checkout.
+#[cfg(unix)]
+fn unchanged_content_modes(
+	root: &Path,
+	repo: &gix::Repository,
+	index: &gix::index::File,
+) -> Result<Vec<(PathBuf, u32)>> {
+	use std::os::unix::fs::PermissionsExt;
+	let mut modes = Vec::new();
+	for entry in index.entries() {
+		let executable = entry.mode == gix::index::entry::Mode::FILE_EXECUTABLE;
+		if !executable && entry.mode != gix::index::entry::Mode::FILE {
+			continue;
+		}
+		let full = root.join(entry.path(index).to_path_lossy());
+		if !parents_stay_under(root, &full) {
+			continue;
+		}
+		let Ok(meta) = fs::symlink_metadata(&full) else {
+			continue;
+		};
+		if !meta.file_type().is_file() {
+			continue;
+		}
+		let mode = meta.permissions().mode() & 0o7777;
+		if (mode & 0o100 != 0) == executable {
+			continue;
+		}
+		let blob = repo
+			.find_object(entry.id)
+			.map_err(|e| Error::backend("git checkout", e))?;
+		if fs::read(&full)? == blob.data {
+			modes.push((full, mode));
+		}
+	}
+	Ok(modes)
+}
+
+/// Put back the modes `unchanged_content_modes` recorded.
+#[cfg(unix)]
+fn restore_modes(modes: &[(PathBuf, u32)]) -> Result<()> {
+	use std::os::unix::fs::PermissionsExt;
+	for (path, mode) in modes {
+		fs::set_permissions(path, fs::Permissions::from_mode(*mode))?;
 	}
 	Ok(())
 }
