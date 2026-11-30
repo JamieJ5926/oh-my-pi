@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import { YAML } from "bun";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { reconcileYamlConfig } from "@oh-my-pi/pi-coding-agent/config/yaml-reconcile";
 import { cfgThemeDark } from "@oh-my-pi/pi-coding-agent/modes/settings";
 import { useSettingsSandbox } from "../helpers/tcodingagen35-settings";
 
@@ -103,5 +104,79 @@ describe("Settings config.yml writes keep the user's text", () => {
 		await settings.flush();
 
 		expect(fs.readFileSync(box.configPath, "utf8")).toBe(`${HAND_WRITTEN}theme:\n  dark: titanium\n`);
+	});
+
+	it("keeps the comments of a file that holds only comments when a setting is written", async () => {
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(box.configPath, "# only comments\n# second line\n");
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		cfgThemeDark.set(settings, "titanium");
+		await settings.flush();
+
+		expect(fs.readFileSync(box.configPath, "utf8")).toBe("# only comments\n# second line\ntheme:\n  dark: titanium\n");
+	});
+
+	it("keeps the comments of a file with an anchor when an unrelated setting is written", async () => {
+		const anchored =
+			"# pinned by hand\nmodelRoles:\n  default: &chosen openai/gpt-5-codex\n  smol: *chosen\n# keep\nbash:\n  patterns: []  # none yet\n";
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(box.configPath, anchored);
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		cfgThemeDark.set(settings, "titanium");
+		await settings.flush();
+
+		expect(fs.readFileSync(box.configPath, "utf8")).toBe(`${anchored}theme:\n  dark: titanium\n`);
+	});
+
+	it("keeps CRLF line endings on a key appended to a CRLF file", async () => {
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(box.configPath, "modelRoles:\r\n  default: openai/gpt-5-codex\r\n");
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		settings.setModelRole("smol", "anthropic/claude-haiku-4-5");
+		await settings.flush();
+
+		expect(fs.readFileSync(box.configPath, "utf8")).toBe(
+			"modelRoles:\r\n  default: openai/gpt-5-codex\r\n  smol: anthropic/claude-haiku-4-5\r\n",
+		);
+	});
+
+	it("keeps a byte-order mark and reads the file back after a key is appended", async () => {
+		fs.mkdirSync(box.agentDir, { recursive: true });
+		fs.writeFileSync(box.configPath, "\uFEFFmodelRoles:\n  default: openai/gpt-5-codex\n");
+		const settings = await Settings.loadIsolated({ agentDir: box.agentDir, cwd: box.cwd });
+		settings.setModelRole("smol", "anthropic/claude-haiku-4-5");
+		await settings.flush();
+
+		expect(YAML.parse(fs.readFileSync(box.configPath, "utf8"))).toEqual({
+			modelRoles: { default: "openai/gpt-5-codex", smol: "anthropic/claude-haiku-4-5" },
+		});
+	});
+});
+
+describe("reconcileYamlConfig keeps the text the user wrote", () => {
+	it("keeps the trailing blank lines of a new keep-chomped block scalar", () => {
+		const text = reconcileYamlConfig("a: 1\n", { a: 1, notes: "one\ntwo\n\n" });
+
+		expect(YAML.parse(text)).toEqual({ a: 1, notes: "one\ntwo\n\n" });
+	});
+
+	it("keeps a key written as a number and as a string apart when a later key is rewritten", () => {
+		// The list turns into a scalar, which the text splice refuses, so the document API rewrites the keys.
+		const text = reconcileYamlConfig('1: one\n"1": two\nlist: [a]\n', { "1": "three", list: "b" });
+
+		expect(YAML.parse(text)).toEqual({ "1": "three", list: "b" });
+	});
+
+	it("rewrites an array in place, keeping the indentation and comments around it", () => {
+		const source = "# top\nlist:\n    - a\n    - b\nnested:\n    deep: 1  # keep\n";
+		const text = reconcileYamlConfig(source, { list: ["a", "c"], nested: { deep: 1 } });
+
+		expect(text).toBe("# top\nlist:\n    - a\n    - c\nnested:\n    deep: 1  # keep\n");
+	});
+
+	it("keeps the comments of a file with a duplicate key when another key is changed", () => {
+		const text = reconcileYamlConfig("a: 1\na: 2\nb: 3  # c\n", { a: 9, b: 3 });
+
+		expect(text).toBe("a: 9\na: 9\nb: 3  # c\n");
 	});
 });
