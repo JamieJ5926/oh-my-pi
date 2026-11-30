@@ -462,6 +462,18 @@ describe("bash critical patterns", () => {
 		expect(bashApproval("rm /tmp/x -rf /")).toEqual(CRITICAL);
 	});
 
+	it("reads options after an operand in the unread-syntax path too", () => {
+		// Probe P0 (GPT): the text route matched the flags only before the first operand.
+		expect(bashApproval("rm /tmp/nonexistent -rf --no-preserve-root /; echo $HOME")).toEqual(CRITICAL);
+		// Probe P2 (Haiku): the same shape with the flags after an operand.
+		expect(bashApproval("rm /tmp/x -rf / ; echo $HOME")).toEqual(CRITICAL);
+	});
+
+	it("reads a flag split by backslash-newline as the flag it joins to", () => {
+		// Probe P3 (Haiku): bash joins `-r\<newline>f` into `-rf`; the text route must too.
+		expect(bashApproval("rm /tmp/x -r\\\nf / ; echo $HOME")).toEqual(CRITICAL);
+	});
+
 	it("reads the word after -- as an operand, not as an option", () => {
 		expect(bashApproval("rm -- '--no-preserve-root'")).toBe("exec");
 		expect(bashApproval("rm -- -rf /")).toBe("exec");
