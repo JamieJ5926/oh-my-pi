@@ -41,6 +41,12 @@ const DSML_INVOKE_CLOSE_ASCII = "</|DSML|invoke>";
 const DSML_PARAMETER_CLOSE_FULLWIDTH = "</｜DSML｜parameter>";
 const DSML_PARAMETER_CLOSE_ASCII = "</|DSML|parameter>";
 
+// ASCII-pipe tool-call section markers the Fireworks-served DeepSeek V4.1 Flash 1017
+// emits as visible text (issue #16255). Not a DeepSeek template spelling, so they are
+// never parsed as a call; they are only dropped so they never reach stored text.
+const LEAKED_CALLS_BEGIN_ASCII = "<|tool_calls_cbegin|>";
+const LEAKED_CALLS_END_ASCII = "<|tool_calls_cend|>";
+
 const CONTROL_TOKENS = [
 	DEEPSEEK_BOS,
 	DEEPSEEK_EOS,
@@ -81,6 +87,8 @@ const OUTSIDE_TOKENS = [
 	DSML_TOOL_CALLS_OPEN_ASCII,
 	DSML_TOOL_CALLS_CLOSE_FULLWIDTH,
 	DSML_TOOL_CALLS_CLOSE_ASCII,
+	LEAKED_CALLS_BEGIN_ASCII,
+	LEAKED_CALLS_END_ASCII,
 	...DSML_ORPHAN_CLOSE_TOKENS,
 	...CONTROL_TOKENS,
 ] as const;
@@ -91,6 +99,8 @@ const OUTSIDE_DROPPED_TOKENS: Readonly<Record<string, true>> = Object.fromEntrie
 		THINK_CLOSE,
 		DSML_TOOL_CALLS_CLOSE_FULLWIDTH,
 		DSML_TOOL_CALLS_CLOSE_ASCII,
+		LEAKED_CALLS_BEGIN_ASCII,
+		LEAKED_CALLS_END_ASCII,
 		...CONTROL_TOKENS,
 	].map(token => [token, true]),
 );
