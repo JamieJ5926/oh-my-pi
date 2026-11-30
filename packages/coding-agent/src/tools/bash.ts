@@ -235,7 +235,7 @@ const RM_PROTECTED_OPERAND = new RegExp(`^(?:${RM_PROTECTED_TARGET.source})$`, "
  * An absolute or home operand whose first component is a glob, or which has a `..` component, can resolve to a
  * protected root, so the gate judges it as one. `/tmp/build/*` is not matched.
  */
-const RM_UNRESOLVED_ROOT_OPERAND = /^(?:\/|~)(?:[^/]*[*?[]|.*\/\.\.(?:\/|$))/u;
+const RM_UNRESOLVED_ROOT_OPERAND = /^(?:\/+|~)(?:[^/]*[*?[]|.*\/\.\.(?:\/|$))/u;
 
 /**
  * Whether one simple command is a critical rm: its command word is rm, and it either passes
@@ -358,10 +358,86 @@ function joinBashLineContinuations(line: string): string {
 }
 
 /**
- * Single-quoted text is literal, so an rm or a `$` inside it is not read as code. An escaped quote opens no quote.
+ * Drops each comment: a `#` at a word start, outside quotes, runs to the end of its line, and bash reads no quote
+ * or command in it. The newline that ends the comment is kept.
+ */
+function stripShellComments(text: string): string {
+	let out = "";
+	let inSingle = false;
+	let inDouble = false;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (inSingle) {
+			if (char === "'") inSingle = false;
+			out += char;
+			continue;
+		}
+		if (char === "\\") {
+			out += text.slice(i, i + 2);
+			i++;
+			continue;
+		}
+		if (char === "#" && !inDouble && (i === 0 || /[\s;&|()]/.test(text[i - 1] ?? ""))) {
+			const end = text.indexOf("\n", i);
+			if (end === -1) break;
+			i = end - 1;
+			continue;
+		}
+		if (char === "'" && !inDouble) inSingle = true;
+		else if (char === '"') inDouble = !inDouble;
+		out += char;
+	}
+	return out;
+}
+
+/**
+ * Single-quoted text is literal, so an rm or a `$` inside it is not read as code. Outside double quotes a backslash
+ * escapes the next character, and a quote inside double quotes opens no quote.
  */
 function maskSingleQuoted(text: string): string {
-	return text.replace(/(?<!\\)'[^']*'/g, "''");
+	let out = "";
+	let inSingle = false;
+	let inDouble = false;
+	for (let i = 0; i < text.length; i++) {
+		const char = text[i];
+		if (inSingle) {
+			if (char === "'") {
+				inSingle = false;
+				out += "'";
+			}
+			continue;
+		}
+		// A comment starts at a word start and ends the line; bash reads no quote inside it.
+		if (char === "#" && !inDouble && (i === 0 || /[\s;&|()]/.test(text[i - 1] ?? ""))) {
+			const end = text.indexOf("\n", i);
+			const stop = end === -1 ? text.length : end;
+			out += text.slice(i, stop);
+			i = stop - 1;
+			continue;
+		}
+		// A quoted value after `=` (NAME='...') can be run as a command line, so it stays visible.
+		if (char === "'" && !inDouble && out.endsWith("=")) {
+			const end = text.indexOf("'", i + 1);
+			if (end !== -1) {
+				out += text.slice(i, end + 1);
+				i = end;
+				continue;
+			}
+		}
+		if (char === "\\") {
+			out += text.slice(i, i + 2);
+			i++;
+			continue;
+		}
+		if (char === '"') inDouble = !inDouble;
+		else if (char === "'" && !inDouble) {
+			inSingle = true;
+			out += "'";
+			continue;
+		}
+		out += char;
+	}
+	return out;
 }
 
 /**
@@ -374,16 +450,20 @@ function maskSingleQuoted(text: string): string {
  * quotes rm text, such as `rg 'rm -rf' /tmp/docs`, is not joined with the words after it.
  */
 function isCriticalRemoval(raw: string): boolean {
-	const command = joinBashLineContinuations(raw);
+	const command = stripShellComments(joinBashLineContinuations(raw));
 	const simple = tokenizeShellSegments(command);
-	if (!UNREAD_BASH_SYNTAX.test(maskSingleQuoted(command)) && simple.every(isJudgedSimpleCommand))
-		return simple.some(isCriticalRmCall);
+	// A parsed rm with a protected root is critical on any line: an unread word or an assignment does not hide it.
+	if (simple.some(isCriticalRmCall)) return true;
+	if (!UNREAD_BASH_SYNTAX.test(maskSingleQuoted(command)) && simple.every(isJudgedSimpleCommand)) return false;
+	// Without a shell line, the words of a judged command are literal text, so they are not read as rm text again.
+	const runsText = simple.some(words => SHELL_LINE_COMMANDS.has((words[0] ?? "").toLowerCase().replace(/^.*\//, "")));
 	return (
-		CRITICAL_RM_TEXT_PATTERNS.some(pattern => pattern.test(command)) ||
+		CRITICAL_RM_TEXT_PATTERNS.some(pattern => pattern.test(maskSingleQuoted(command))) ||
 		simple.some(words => {
 			const name = (words[0] ?? "").toLowerCase().replace(/^.*\//, "");
 			if (SHELL_LINE_COMMANDS.has(name))
 				return CRITICAL_RM_TEXT_PATTERNS.some(pattern => pattern.test(words.join(" ")));
+			if (!runsText && isJudgedSimpleCommand(words)) return false;
 			return words.some((word, index) =>
 				CRITICAL_RM_TEXT_PATTERNS.some(pattern =>
 					pattern.test(RM_RUN_WORD.test(word) ? words.slice(index).join(" ") : word),

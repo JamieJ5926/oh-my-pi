@@ -529,6 +529,18 @@ describe("bash critical patterns", () => {
 		expect(bashApproval('rm "--" -rf / ; echo $HOME')).toEqual(CRITICAL);
 	});
 
+	it("prompts for a protected root behind a comment, an assignment or an apostrophe in another word", () => {
+		expect(bashApproval("echo x # it's\nrm -rf /[e]tc")).toEqual(bashApproval("rm -rf /"));
+		expect(bashApproval("x='a'; rm -rf /[e]tc")).toEqual(bashApproval("rm -rf /"));
+		expect(bashApproval("echo \"it's\" $(rm -rf /) \"don't\"")).toEqual(bashApproval("rm -rf /"));
+		expect(bashApproval("echo \"it's\"; rm -rf ///[e]tc; echo \"don't\"")).toEqual(bashApproval("rm -rf /"));
+	});
+
+	it("does not prompt for quoted rm text on a line whose other word is unread", () => {
+		expect(bashApproval("grep 'rm -rf /' \"$DIR\"")).toBe("exec");
+		expect(bashApproval("echo 'rm -rf /' $(date)")).toBe("exec");
+	});
+
 	it("joins a backslash-newline only where bash does", () => {
 		// An escaped backslash before a newline leaves the newline live: the rm runs on its own line.
 		expect(bashApproval("echo x\\\\\nrm -rf /")).toEqual(CRITICAL);
