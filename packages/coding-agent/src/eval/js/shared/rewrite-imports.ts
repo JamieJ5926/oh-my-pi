@@ -205,27 +205,27 @@ function regexLiteralEnd(code: string, start: number): number {
 	return code.length;
 }
 
-/** Whether the `/` at `index` starts a regular expression literal, judged from the code before it. */
-function startsRegex(code: string, index: number): boolean {
-	const head = code.slice(0, index).trimEnd();
-	// Postfix `++` and `--` end an operand, so the slash after them divides.
-	if (head.endsWith("++") || head.endsWith("--")) return false;
-	const word = /[\p{ID_Continue}$]+$/u.exec(head)?.[0];
-	if (word !== undefined) return REGEX_KEYWORDS.has(word);
-	return REGEX_PREFIX.has(head.at(-1) ?? "");
-}
+// Keywords whose parenthesized header is followed by a statement, so a `/` after its `)` starts a regex.
+const HEADER_KEYWORDS = new Set(["if", "while", "for", "with"]);
 
 /**
- * Index of the last backtick before `before` that closes an untagged template literal and is
+ * Index of the first backtick before `before` that closes an untagged template literal and is
  * followed directly by a name other than the `in` and `instanceof` operators. Valid JavaScript
  * does not put such a name right after a template, so this is the usual sign of a raw backtick in
- * authored text (a shell command substitution, say) that ended the template early. Scans code,
+ * authored text (a shell command substitution, say) that ended the template early. The first such
+ * backtick is the cause: a later one closes a template that the raw backtick left open. Scans code,
  * strings, comments, regular expression literals and template interpolations so that only real
  * template delimiters count.
  */
 function earlyTemplateCloseBefore(code: string, before: number): number | undefined {
 	const modes: Array<"template" | "interpolation" | "block"> = [];
-	let found: number | undefined;
+	// One entry per open `(`: whether it opened an `if`, `while`, `for` or `with` header.
+	const parens: boolean[] = [];
+	// Whether a `/` at the current position starts a regular expression literal. Each code token
+	// sets it from the token itself, so the scan never looks back over the code it has passed.
+	let regexAllowed = true;
+	// The identifier run that was the previous code token, if it was one.
+	let prevWord: string | undefined;
 	let i = 0;
 	while (i < before) {
 		const top = modes.at(-1);
@@ -237,10 +237,12 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 				modes.pop();
 				IDENTIFIER_RUN.lastIndex = i + 1;
 				const word = IDENTIFIER_RUN.exec(code)?.[0];
-				if (word !== undefined && !TEMPLATE_KEYWORD_OPERATORS.has(word)) found = i;
+				if (word !== undefined && !TEMPLATE_KEYWORD_OPERATORS.has(word)) return i;
+				regexAllowed = false;
 				i++;
 			} else if (ch === "$" && code[i + 1] === "{") {
 				modes.push("interpolation");
+				regexAllowed = true;
 				i += 2;
 			} else {
 				i++;
@@ -250,23 +252,63 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 		if (ch === "/" && code[i + 1] === "/") {
 			LINE_BREAK.lastIndex = i;
 			i = LINE_BREAK.exec(code)?.index ?? code.length;
-		} else if (ch === "/" && code[i + 1] === "*") {
+			continue;
+		}
+		if (ch === "/" && code[i + 1] === "*") {
 			const end = code.indexOf("*/", i + 2);
 			i = end === -1 ? code.length : end + 2;
-		} else if (ch === "/" && startsRegex(code, i)) {
+			continue;
+		}
+		// Whitespace is not a token: it leaves the previous token's state in place.
+		if (/\s/.test(ch)) {
+			i++;
+			continue;
+		}
+		const precedingWord = prevWord;
+		prevWord = undefined;
+		IDENTIFIER_RUN.lastIndex = i;
+		const word = IDENTIFIER_RUN.exec(code)?.[0];
+		if (word !== undefined) {
+			prevWord = word;
+			regexAllowed = REGEX_KEYWORDS.has(word);
+			i += word.length;
+		} else if (ch === "/" && regexAllowed) {
 			i = regexLiteralEnd(code, i + 1);
+			regexAllowed = false;
 		} else if (ch === "'" || ch === '"') {
 			i++;
 			while (i < code.length && code[i] !== ch) i += code[i] === "\\" ? 2 : 1;
 			i++;
+			regexAllowed = false;
+		} else if (ch === "(") {
+			parens.push(HEADER_KEYWORDS.has(precedingWord ?? ""));
+			regexAllowed = true;
+			i++;
+		} else if (ch === ")") {
+			// The slash after a header's `)` starts the statement's regular expression, as in `if (ok) /x/`.
+			regexAllowed = parens.pop() === true;
+			i++;
+		} else if (ch === "`") {
+			modes.push("template");
+			i++;
+		} else if (ch === "{") {
+			modes.push("block");
+			regexAllowed = true;
+			i++;
+		} else if (ch === "}") {
+			if (top === "block" || top === "interpolation") modes.pop();
+			regexAllowed = true;
+			i++;
+		} else if ((ch === "+" || ch === "-") && code[i + 1] === ch) {
+			// Postfix `++` and `--` end an operand, so the slash after them divides.
+			regexAllowed = false;
+			i += 2;
 		} else {
-			if (ch === "`") modes.push("template");
-			else if (ch === "{") modes.push("block");
-			else if (ch === "}" && (top === "block" || top === "interpolation")) modes.pop();
+			regexAllowed = REGEX_PREFIX.has(ch);
 			i++;
 		}
 	}
-	return found;
+	return undefined;
 }
 
 /**
