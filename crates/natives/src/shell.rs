@@ -27,7 +27,7 @@ use omp_shell::{
 	approval::{
 		ApprovalAndClause as CoreApprovalAndClause, ApprovalDialect,
 		ApprovalSimpleCommand as CoreApprovalSimpleCommand,
-		BashApprovalAnalysis as CoreBashApprovalAnalysis, analyze_approval,
+		BashApprovalAnalysis as CoreBashApprovalAnalysis, TreeCommand as CoreTreeCommand, analyze_approval,
 	},
 	bash::trace::viz::{self, model},
 	execute_shell as core_execute_shell, minimizer,
@@ -253,6 +253,19 @@ impl From<CoreApprovalAndClause> for ApprovalAndClause {
 
 #[napi(object)]
 #[derive(Debug, Clone)]
+pub struct ApprovalTreeCommand {
+	pub argv:    Vec<String>,
+	pub literal: bool,
+}
+
+impl From<CoreTreeCommand> for ApprovalTreeCommand {
+	fn from(v: CoreTreeCommand) -> Self {
+		Self { argv: v.argv, literal: v.literal }
+	}
+}
+
+#[napi(object)]
+#[derive(Debug, Clone)]
 pub struct BashApprovalAnalysis {
 	pub valid:                  bool,
 	pub has_control_chars:      bool,
@@ -261,6 +274,8 @@ pub struct BashApprovalAnalysis {
 	pub and_chain:              Option<Vec<ApprovalAndClause>>,
 	pub restriction_segments:   Vec<String>,
 	pub restriction_incomplete: bool,
+	pub tree_commands:          Vec<ApprovalTreeCommand>,
+	pub tree_complete:          bool,
 }
 
 impl From<CoreBashApprovalAnalysis> for BashApprovalAnalysis {
@@ -273,6 +288,8 @@ impl From<CoreBashApprovalAnalysis> for BashApprovalAnalysis {
 			and_chain:              v.and_chain.map(|c| c.into_iter().map(Into::into).collect()),
 			restriction_segments:   v.restriction_segments,
 			restriction_incomplete: v.restriction_incomplete,
+			tree_commands:          v.tree_commands.into_iter().map(Into::into).collect(),
+			tree_complete:          v.tree_complete,
 		}
 	}
 }
