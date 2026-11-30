@@ -453,6 +453,15 @@ describe("bash critical patterns", () => {
 		});
 	});
 
+	it("reads an operand after -- as a file name in the unread-syntax path too", () => {
+		expect(bashApproval("rm -- -rf / ; echo $HOME")).toBe("exec");
+		expect(bashApproval("rm -- --no-preserve-root ; echo $HOME")).toBe("exec");
+	});
+
+	it("reads options after the first operand, as rm does", () => {
+		expect(bashApproval("rm /tmp/x -rf /")).toEqual(CRITICAL);
+	});
+
 	it("reads the word after -- as an operand, not as an option", () => {
 		expect(bashApproval("rm -- '--no-preserve-root'")).toBe("exec");
 		expect(bashApproval("rm -- -rf /")).toBe("exec");
