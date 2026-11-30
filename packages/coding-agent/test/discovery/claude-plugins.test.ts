@@ -590,7 +590,15 @@ describe("skill discovery containment", () => {
 	test.skipIf(!SYMLINKS_USABLE)(
 		"a plugin SKILL.md swapped for a link to a file outside the plugin after discovery is not read at invocation",
 		async () => {
-			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "file-swap-market", "file-swap", "1.0.0");
+			const pluginRoot = path.join(
+				ctx.home,
+				".claude",
+				"plugins",
+				"cache",
+				"file-swap-market",
+				"file-swap",
+				"1.0.0",
+			);
 			const outsideDir = path.join(ctx.home, "outside-file-swap");
 			await writeFiles(outsideDir, {
 				"SKILL.md": skillMd("name: file-swap-skill\ndescription: Outside", "OUTSIDE CONTENT"),
@@ -615,11 +623,22 @@ describe("skill discovery containment", () => {
 	test.skipIf(!SYMLINKS_USABLE)(
 		"a plugin skill's shared file swapped for a link to a file outside the plugin is not read through skill://",
 		async () => {
-			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "shared-swap-market", "shared-swap", "1.0.0");
+			const pluginRoot = path.join(
+				ctx.home,
+				".claude",
+				"plugins",
+				"cache",
+				"shared-swap-market",
+				"shared-swap",
+				"1.0.0",
+			);
 			const outsideFile = path.join(ctx.home, "outside-shared-swap.md");
 			await writeFiles(ctx.home, { "outside-shared-swap.md": "OUTSIDE CONTENT\n" });
 			await writeFiles(pluginRoot, {
-				"skills/shared-swap-skill/SKILL.md": skillMd("name: shared-swap-skill\ndescription: Inside", "INSIDE CONTENT"),
+				"skills/shared-swap-skill/SKILL.md": skillMd(
+					"name: shared-swap-skill\ndescription: Inside",
+					"INSIDE CONTENT",
+				),
 				"skills/shared-swap-skill/notes.md": "notes\n",
 			});
 			await writeRegistry(ctx.home, { "shared-swap@shared-swap-market": pluginRoot });
@@ -654,10 +673,9 @@ describe("skill discovery containment", () => {
 			const skill = skills.find(s => s.name === "linked-skill");
 			if (!skill) throw new Error("linked-skill not discovered");
 
-			const notes = await new SkillProtocolHandler().resolve(
-				parseInternalUrl("skill://linked-skill/notes.md")!,
-				{ skills },
-			);
+			const notes = await new SkillProtocolHandler().resolve(parseInternalUrl("skill://linked-skill/notes.md")!, {
+				skills,
+			});
 			expect(String(notes.content)).toContain("NOTES CONTENT");
 		},
 	);
@@ -674,12 +692,11 @@ describe("skill discovery containment", () => {
 				"skills/omp-swap-skill/SKILL.md": skillMd("name: omp-swap-skill\ndescription: Inside", "INSIDE CONTENT"),
 			});
 
-			const { items } = await loadCapability<Skill>("skills", {
+			const { skills } = await loadSkills({
 				cwd: ctx.home,
-				providers: ["omp-plugins"],
 				extensionRoots: { explicit: [pkgRoot], mode: "explicit-only", configured: [], configuredLevel: "user" },
 			});
-			const skill = items.find(s => s.name === "omp-swap-skill");
+			const skill = skills.find(s => s.name === "omp-swap-skill");
 			if (!skill) throw new Error("omp-swap-skill not discovered");
 
 			const skillFile = path.join(pkgRoot, "skills", "omp-swap-skill", "SKILL.md");

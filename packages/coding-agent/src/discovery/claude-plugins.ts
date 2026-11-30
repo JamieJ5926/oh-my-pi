@@ -327,7 +327,10 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 			// Claude Code parity: `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}`
 			// resolve in skill Markdown bodies (#20165) — substitute the plugin
 			// install path when the content is loaded, not in bash.
-			return { scanResults: scanResults.map(result => withPluginRoot(result, root.path, containRoot)), resolveWarnings };
+			return {
+				scanResults: scanResults.map(result => withPluginRoot(result, root.path, containRoot)),
+				resolveWarnings,
+			};
 		}),
 	);
 	for (const { scanResults, resolveWarnings } of results) {
