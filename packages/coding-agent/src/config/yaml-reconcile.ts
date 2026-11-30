@@ -31,6 +31,12 @@ const BOM = "\uFEFF";
  * also change every alias that reads it.
  */
 export function reconcileYamlConfig(source: string, next: Record<string, unknown>): string {
+	const text = reconcileText(source, next);
+	// A byte-order mark is not part of the value, but a write keeps the file's mark.
+	return source.startsWith(BOM) && !text.startsWith(BOM) ? `${BOM}${text}` : text;
+}
+
+function reconcileText(source: string, next: Record<string, unknown>): string {
 	if (source.trim() === "") return stringifyYamlConfig(next);
 	// A key written twice reads back as its last value, the same way the settings reader parses it, so it is edited in place.
 	const doc = parseDocument(source, { uniqueKeys: false });
@@ -41,7 +47,7 @@ export function reconcileYamlConfig(source: string, next: Record<string, unknown
 	const eol = source.includes("\r\n") ? "\r\n" : "\n";
 
 	// A file of comments alone has no mapping yet, so every key is new and goes after the comments.
-	if (doc.contents === null) return appendKeys(source, eol, next);
+	if (doc.contents === null || isMarkerOnly(source, doc.contents)) return appendKeys(source, eol, next);
 
 	const edits: Edit[] = [];
 	if (isMap(doc.contents) && spliceMap(source, doc.contents, before, next, edits, eol)) {
@@ -51,7 +57,8 @@ export function reconcileYamlConfig(source: string, next: Record<string, unknown
 	if (!isMap(doc.contents) || hasAnchorsOrAliases(doc)) return stringifyYamlConfig(next);
 	reconcileMap(doc, doc.contents, before, next);
 	const text = doc.toString({ lineWidth: 0 });
-	return eol === "\r\n" ? text.replaceAll("\n", "\r\n") : text;
+	// Bun's reader counts each line break inside a folded quoted string twice when it is CRLF, so such a string keeps LF.
+	return eol === "\r\n" && !hasMultilineString(doc) ? text.replaceAll("\n", "\r\n") : text;
 }
 
 /** Text edits that turn the block mapping `map` from `before` into `after`; false when a change needs the document API. */
@@ -170,6 +177,8 @@ function reconcileMap(
 		const node = pair.value;
 		if (isMap(node) && isRecord(before[key]) && isRecord(after[key])) {
 			reconcileMap(doc, node, before[key], after[key]);
+		} else if (isSeq(node) && Array.isArray(after[key])) {
+			reconcileSeq(doc, node, after[key]);
 		} else if (isScalar(node) && (typeof after[key] !== "object" || after[key] === null)) {
 			// Keep the node so its trailing comment stays with the key; an explicit tag would outlive the value.
 			node.value = after[key];
@@ -181,6 +190,41 @@ function reconcileMap(
 	// Written pairs follow the order of `after`, which is the order the settings layer reads them in.
 	const position = new Map(liveKeys(after).map((key, index) => [key, index]));
 	map.items.sort((a, b) => (position.get(keyName(a)) ?? 0) - (position.get(keyName(b)) ?? 0));
+}
+
+/** Rewrites the items of `seq` in place, so an item's comment stays with the item that keeps its place. */
+function reconcileSeq(doc: Document, seq: YAMLSeq, value: unknown[]): void {
+	seq.items.splice(value.length);
+	value.forEach((item, index) => {
+		const node = seq.items[index];
+		if (node === undefined) {
+			seq.items.push(doc.createNode(item));
+		} else if (isScalar(node) && (item === null || typeof item !== "object")) {
+			node.value = item;
+			node.tag = undefined;
+		} else {
+			seq.items[index] = doc.createNode(item);
+		}
+	});
+}
+
+/** A document whose only content is an empty scalar, such as a `---` marker, with the text around it being comments. */
+function isMarkerOnly(source: string, node: unknown): boolean {
+	if (!isScalar(node) || node.value !== null || !node.range) return false;
+	return source.slice(node.range[0], node.range[1]).trim() === "";
+}
+
+function hasMultilineString(doc: Document): boolean {
+	let found = false;
+	visit(doc, {
+		Scalar(_key, node) {
+			if (typeof node.value === "string" && node.value.includes("\n")) {
+				found = true;
+				return visit.BREAK;
+			}
+		},
+	});
+	return found;
 }
 
 function keyName(pair: Pair): string {
@@ -308,7 +352,9 @@ function appendKeys(source: string, eol: string, record: Record<string, unknown>
 
 function removePairLines(source: string, pair: Pair): Edit {
 	const keyRange = isScalar(pair.key) ? pair.key.range : undefined;
-	const start = keyRange ? source.lastIndexOf("\n", keyRange[0] - 1) + 1 : 0;
+	const lineStart = keyRange ? source.lastIndexOf("\n", keyRange[0] - 1) + 1 : 0;
+	// The first line's text starts after a byte-order mark, which the file keeps.
+	const start = lineStart === 0 && source.startsWith(BOM) ? BOM.length : lineStart;
 	const valueEnd = endOf(pair.value) ?? keyRange?.[1] ?? start;
 	const lineEnd = source.indexOf("\n", contentEnd(source, valueEnd));
 	return { start, end: lineEnd === -1 ? source.length : lineEnd + 1, text: "" };

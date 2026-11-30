@@ -180,6 +180,37 @@ describe("reconcileYamlConfig keeps the text the user wrote", () => {
 		expect(YAML.parse(text)).toEqual({ a: 1, b: 2, c: 3 });
 	});
 
+	it("keeps the comment of a block sequence item when the sequence changes", () => {
+		const text = reconcileYamlConfig("list:\n  - a # keep this comment\n  - b\nother: 1\n", { list: ["a", "c"], other: 1 });
+
+		expect(text).toBe("list:\n  - a # keep this comment\n  - c\nother: 1\n");
+	});
+
+	it("keeps a byte-order mark when a write goes through the document API", () => {
+		const text = reconcileYamlConfig("\uFEFFlist: [a]\n", { list: ["b"] });
+
+		expect(text.startsWith("\uFEFF")).toBe(true);
+		expect(YAML.parse(text)).toEqual({ list: ["b"] });
+	});
+
+	it("keeps the comment of a file that holds only a document marker", () => {
+		expect(reconcileYamlConfig("# c\n---\n", { a: 1 })).toBe("# c\n---\na: 1\n");
+	});
+
+	it("keeps a byte-order mark when the first key is removed", () => {
+		const text = reconcileYamlConfig("\uFEFFa: 1\nb: 2\n", { b: 2 });
+
+		expect(text.startsWith("\uFEFF")).toBe(true);
+		expect(YAML.parse(text)).toEqual({ b: 2 });
+	});
+
+	it("reads a multi-line string written into a CRLF file back as it was written", () => {
+		const source = "b: 'line one\r\n\r\n  line two\r\n\r\n  '\r\nc: 1\r\n";
+		const text = reconcileYamlConfig(source, { b: "line one\n\nline two\n\n", c: ["x"] });
+
+		expect(YAML.parse(text)).toEqual({ b: "line one\n\nline two\n\n", c: ["x"] });
+	});
+
 	it("keeps the comments of a file with a duplicate key when another key is changed", () => {
 		const text = reconcileYamlConfig("a: 1\na: 2\nb: 3  # c\n", { a: 9, b: 3 });
 
