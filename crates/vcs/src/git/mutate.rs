@@ -3929,6 +3929,27 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
+	fn reset_hard_rewrite_gives_a_100755_entry_its_exec_bit_when_filemode_is_off() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let (temp, repo) = fixture();
+		fs::write(temp.path().join("run.sh"), "#!/bin/sh\necho ok\n").unwrap();
+		fs::set_permissions(temp.path().join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+		git(temp.path(), &["add", "run.sh"]);
+		git(temp.path(), &["commit", "-qm", "run"]);
+		git(temp.path(), &["config", "core.filemode", "false"]);
+		// The content differs from HEAD, so reset --hard must rewrite the file; git gives the
+		// rewritten file the index's executable bit even with core.filemode off.
+		fs::write(temp.path().join("run.sh"), "edited\n").unwrap();
+		fs::set_permissions(temp.path().join("run.sh"), fs::Permissions::from_mode(0o644)).unwrap();
+		repo.reset(ResetMode::Hard, None).unwrap();
+
+		let mode = fs::metadata(temp.path().join("run.sh")).unwrap().permissions().mode();
+		assert_eq!(mode & 0o111, 0o111, "reset --hard left the rewritten 100755 run.sh without exec");
+	}
+
+	#[cfg(unix)]
+	#[test]
 	fn set_executable_bit_gives_a_write_only_file_an_owner_that_can_run_it() {
 		use std::os::unix::fs::PermissionsExt;
 
