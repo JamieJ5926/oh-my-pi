@@ -465,7 +465,10 @@ describe("bash critical patterns", () => {
 	it("reads options after an operand in the unread-syntax path too", () => {
 		// Probe P0 (GPT): the text route matched the flags only before the first operand.
 		expect(bashApproval("rm /tmp/nonexistent -rf --no-preserve-root /; echo $HOME")).toEqual(CRITICAL);
-		// Probe P2 (Haiku): the same shape with the flags after an operand.
+	});
+
+	it("reads a recursive flag after an operand in the unread-syntax path", () => {
+		// Probe P2 (Haiku): the same shape without --no-preserve-root.
 		expect(bashApproval("rm /tmp/x -rf / ; echo $HOME")).toEqual(CRITICAL);
 	});
 

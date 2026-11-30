@@ -160,8 +160,10 @@ const RM_WORD = /(?!#)(?:[^\s;&|()<>"'`\\]|\\[^\n]|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'
 // Include individual home roots and the macOS backing paths for /etc and /var.
 const RM_PROTECTED_TARGET =
 	/(?:\/+(?:\.\/+)*(?:(?:Applications|bin|boot|dev|etc|lib(?:32|64|x32)?|opt|proc|root|sbin|sys|usr|var|Library|System|(?:home|Users)(?:\/+[^/\s;&|()<>"'`\\]+)?|private(?:\/+(?:etc|var))?)(?:\/+\.)*(?:\/+\*?)?|[.*])?|(?:~|\$(?:HOME|\{HOME\}))(?:\/+\.)*(?:\/+\*?)?)/u;
+// GNU rm permutes its arguments, so a flag may stand after an operand: the words before the flag are
+// any words before `--`, not only options.
 const CRITICAL_RM_PATTERN = new RegExp(
-	String.raw`\brm[ \t]+(?:(?!--(?:[ \t]|$))-[^\s;&|()<>"'\x60]+[ \t]+)*(?:-[a-z]*[rf][a-z]*|--recursive|--force)[ \t]+` +
+	String.raw`\brm[ \t]+(?:(?!--(?:[ \t]|$))${RM_WORD.source}[ \t]+)*?(?:-[a-z]*[rf][a-z]*|--recursive|--force)[ \t]+` +
 		String.raw`(?:${RM_WORD.source}[ \t]+)*?(["']?)${RM_PROTECTED_TARGET.source}\1(?=["'\x60]?(?:[\s;&|()<>]|$))`,
 	"iu",
 );
@@ -280,7 +282,9 @@ const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
  * or sudo command (see RM_RUN_WORD) to the end of its simple command, those words joined, so an argument that
  * quotes rm text, such as `rg 'rm -rf' /tmp/docs`, is not joined with the words after it.
  */
-function isCriticalRemoval(command: string): boolean {
+function isCriticalRemoval(raw: string): boolean {
+	// Bash removes each backslash-newline before it reads a word, so `-r\<newline>f` runs as `-rf`.
+	const command = raw.replace(/\\\n/gu, "");
 	const simple = tokenizeShellSegments(command);
 	if (!UNREAD_BASH_SYNTAX.test(command) && simple.every(isJudgedSimpleCommand)) return simple.some(isCriticalRmCall);
 	return (
