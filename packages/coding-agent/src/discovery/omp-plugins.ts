@@ -71,6 +71,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 		roots.map(root =>
 			scanSkillsFromDir(ctx, {
 				dir: path.join(root.path, "skills"),
+				pluginRoot: root.path,
 				providerId: PROVIDER_ID,
 				level: root.level,
 				requireDescription: true,

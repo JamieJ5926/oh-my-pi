@@ -35,7 +35,7 @@ import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { normalizeToolNames } from "../tools/builtin-names";
 
-import { realpathIfExists, resolveContainedPath } from "./contained-path";
+import { isWithinPluginRoot, realpathIfExists, resolveContainedPath } from "./contained-path";
 import { buildPluginDirRoot } from "./plugin-dir-roots";
 
 /**
@@ -354,6 +354,12 @@ export interface ScanSkillsFromDirOptions {
 	 */
 	includeSelf?: boolean;
 	/**
+	 * Plugin root that bounds every candidate `SKILL.md`. A candidate whose symlinks resolve outside it is
+	 * skipped with a warning before it is read. Plugin callers set it; user and project skill dirs leave it
+	 * unset, since their symlinks are deliberate.
+	 */
+	pluginRoot?: string;
+	/**
 	 * Registry/CLI origin of the plugin root supplying these skills (`omp`, `plugin-dir`),
 	 * forwarded to {@link SourceMeta.origin}.
 	 */
@@ -427,10 +433,19 @@ export async function scanSkillsFromDir(
 		}
 	};
 
+	const isLoadableSkillFile = async (skillPath: string): Promise<boolean> => {
+		if (!fs.existsSync(skillPath)) return false;
+		if (options.pluginRoot !== undefined && !(await isWithinPluginRoot(options.pluginRoot, skillPath))) {
+			warnings.push(`Skipping skill at ${skillPath}: SKILL.md resolves outside plugin root`);
+			return false;
+		}
+		return true;
+	};
+
 	const work: Promise<void>[] = [];
 	if (options.includeSelf) {
 		const selfSkillPath = path.join(dir, "SKILL.md");
-		if (fs.existsSync(selfSkillPath)) {
+		if (await isLoadableSkillFile(selfSkillPath)) {
 			work.push(loadSkill(selfSkillPath));
 		}
 	}
@@ -438,7 +453,7 @@ export async function scanSkillsFromDir(
 		if (entry.name.startsWith(".")) continue;
 		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 		const skillPath = path.join(dir, entry.name, "SKILL.md");
-		if (fs.existsSync(skillPath)) {
+		if (await isLoadableSkillFile(skillPath)) {
 			work.push(loadSkill(skillPath));
 		}
 	}
