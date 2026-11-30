@@ -248,6 +248,53 @@ describe("skill discovery containment", () => {
 	);
 
 	test.skipIf(!SYMLINKS_USABLE)(
+		"a plugin SKILL.md retargeted outside the plugin after discovery is not read at invocation",
+		async () => {
+			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "swap-market", "swap", "1.0.0");
+			const outsideDir = path.join(ctx.home, "outside");
+			await writeFiles(outsideDir, { "SKILL.md": skillMd("name: swap-skill\ndescription: Outside", "OUTSIDE CONTENT") });
+			await writeFiles(pluginRoot, {
+				"shared/inside.md": skillMd("name: swap-skill\ndescription: Inside", "INSIDE CONTENT"),
+			});
+			const skillFile = path.join(pluginRoot, "skills", "swap-skill", "SKILL.md");
+			fs.mkdirSync(path.dirname(skillFile), { recursive: true });
+			fs.symlinkSync(path.join(pluginRoot, "shared", "inside.md"), skillFile);
+			await writeRegistry(ctx.home, { "swap@swap-market": pluginRoot });
+
+			const { skills } = await loadSkills({ cwd: ctx.home });
+			const skill = skills.find(s => s.name === "swap-skill");
+			if (!skill) throw new Error("swap-skill not discovered");
+
+			fs.unlinkSync(skillFile);
+			fs.symlinkSync(path.join(outsideDir, "SKILL.md"), skillFile);
+
+			const body = await loadSkillPromptBody(skill);
+			expect(body).not.toContain("OUTSIDE CONTENT");
+			expect(body).toContain("INSIDE CONTENT");
+		},
+	);
+
+	test.skipIf(!SYMLINKS_USABLE)(
+		"a root SKILL.md plugin warns only about child skills it would load",
+		async () => {
+			const pluginPath = path.join(ctx.home, "plugins", "root-warn");
+			const outsideFile = path.join(ctx.home, "outside-root", "SKILL.md");
+			await writeFiles(path.dirname(outsideFile), {
+				"SKILL.md": skillMd("name: outside-child\ndescription: Outside"),
+			});
+			await writeFiles(pluginPath, { "SKILL.md": skillMd("name: root-warn\ndescription: Root skill") });
+			fs.mkdirSync(path.join(pluginPath, "escaped"));
+			fs.symlinkSync(outsideFile, path.join(pluginPath, "escaped", "SKILL.md"));
+			await writeRegistry(ctx.home, { "root-warn@test-market": pluginPath });
+
+			const result = await loadCapability<Skill>("skills", { cwd: ctx.home });
+			expect(result.all.map(s => s.name)).toContain("root-warn");
+			expect(result.all.map(s => s.name)).not.toContain("outside-child");
+			expect(result.warnings.filter(w => w.includes("escaped"))).toEqual([]);
+		},
+	);
+
+	test.skipIf(!SYMLINKS_USABLE)(
 		"an OMP extension package's skills dir symlinked to a skill outside the package is not loaded",
 		async () => {
 			const pkgRoot = path.join(ctx.home, "omp-pkg");
