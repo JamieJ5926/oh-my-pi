@@ -35,7 +35,7 @@ import { type ConfiguredThinkingLevel } from "../utils/render-utils";
 import { parseConfiguredThinkingLevel } from "../thinking/levels";
 import { normalizeToolNames } from "../tools/builtin-names";
 
-import { realpathIfExists, resolveContainedPath } from "./contained-path";
+import { realpathIfExists, resolveContainedPath, resolveWithinPluginRoot } from "./contained-path";
 import { buildPluginDirRoot } from "./plugin-dir-roots";
 
 /**
@@ -354,6 +354,12 @@ export interface ScanSkillsFromDirOptions {
 	 */
 	includeSelf?: boolean;
 	/**
+	 * Plugin root that bounds every candidate `SKILL.md`. A candidate whose symlinks resolve outside it is
+	 * skipped with a warning before it is read. Plugin callers set it; user and project skill dirs leave it
+	 * unset, since their symlinks are deliberate.
+	 */
+	pluginRoot?: string;
+	/**
 	 * Registry/CLI origin of the plugin root supplying these skills (`omp`, `plugin-dir`),
 	 * forwarded to {@link SourceMeta.origin}.
 	 */
@@ -394,9 +400,9 @@ export async function scanSkillsFromDir(
 		}
 		return { items, warnings };
 	}
-	const loadSkill = async (skillPath: string) => {
+	const loadSkill = async (skillPath: string, readPath: string) => {
 		try {
-			const content = await readFile(skillPath);
+			const content = await readFile(readPath);
 			if (!content) return;
 			const { frontmatter, body } = parseFrontmatter(content, { source: skillPath });
 			if (frontmatter.enabled === false) {
@@ -427,19 +433,32 @@ export async function scanSkillsFromDir(
 		}
 	};
 
+	// The path to read for a candidate `SKILL.md`, or `null` to skip it. With a plugin root the read goes
+	// to the resolved path that passed the containment check.
+	const readableSkillPath = async (skillPath: string): Promise<string | null> => {
+		if (options.pluginRoot === undefined) return fs.existsSync(skillPath) ? skillPath : null;
+		const real = await resolveWithinPluginRoot(options.pluginRoot, skillPath);
+		if (real === null && fs.existsSync(skillPath)) {
+			warnings.push(`Skipping skill at ${skillPath}: SKILL.md does not resolve inside plugin root`);
+		}
+		return real;
+	};
+
 	const work: Promise<void>[] = [];
 	if (options.includeSelf) {
 		const selfSkillPath = path.join(dir, "SKILL.md");
-		if (fs.existsSync(selfSkillPath)) {
-			work.push(loadSkill(selfSkillPath));
+		const readPath = await readableSkillPath(selfSkillPath);
+		if (readPath !== null) {
+			work.push(loadSkill(selfSkillPath, readPath));
 		}
 	}
 	for (const entry of entries) {
 		if (entry.name.startsWith(".")) continue;
 		if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
 		const skillPath = path.join(dir, entry.name, "SKILL.md");
-		if (fs.existsSync(skillPath)) {
-			work.push(loadSkill(skillPath));
+		const readPath = await readableSkillPath(skillPath);
+		if (readPath !== null) {
+			work.push(loadSkill(skillPath, readPath));
 		}
 	}
 	await Promise.all(work);

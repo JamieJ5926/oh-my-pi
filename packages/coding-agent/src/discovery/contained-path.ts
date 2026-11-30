@@ -55,6 +55,23 @@ export async function isContainedResolved(realBase: string, target: string): Pro
 }
 
 /**
+ * Resolves a path a plugin package supplies and returns its real location only when that location stays
+ * inside the package root. The target must also sit lexically inside the root as given, so a root reached
+ * through a symlinked ancestor still matches its own children. A target or root that cannot be resolved,
+ * a dangling link, and a target that resolves outside the root all return `null`: the caller reads the
+ * returned path, never the unresolved one, so the checked path is the one that is read.
+ */
+export async function resolveWithinPluginRoot(rootPath: string, target: string): Promise<string | null> {
+	if (!pathIsWithinLexical(rootPath, target)) return null;
+	try {
+		const [realRoot, realTarget] = await Promise.all([fs.promises.realpath(rootPath), fs.promises.realpath(target)]);
+		return pathIsWithinLexical(realRoot, realTarget) ? realTarget : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Sync variant of {@link resolveContainedPath} for synchronous callsites
  * (bash `skill://` expansion).
  */

@@ -267,6 +267,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 			if (!declared && !(await pathExists(defaultSkillsDir)) && (await pathExists(rootSkillPath))) {
 				const rootResult = await scanSkillsFromDir(ctx, {
 					dir: root.path,
+					pluginRoot: root.path,
 					providerId: PROVIDER_ID,
 					level: root.scope,
 					includeSelf: true,
@@ -283,6 +284,7 @@ async function loadSkills(ctx: LoadContext): Promise<LoadResult<Skill>> {
 				skillsDirs.map(dir =>
 					scanSkillsFromDir(ctx, {
 						dir,
+						pluginRoot: root.path,
 						providerId: PROVIDER_ID,
 						level: root.scope,
 						includeSelf: true,
