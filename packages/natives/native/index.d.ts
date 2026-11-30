@@ -1349,6 +1349,11 @@ export interface ApprovalSimpleCommand {
   strictlyLiteral: boolean
 }
 
+export interface ApprovalTreeCommand {
+  argv: Array<string>
+  literal: boolean
+}
+
 /**
  * Apply ast-grep rewrite rules to matching files; honors `dryRun` and returns
  * a promise.
@@ -1687,6 +1692,8 @@ export interface BashApprovalAnalysis {
   andChain?: Array<ApprovalAndClause>
   restrictionSegments: Array<string>
   restrictionIncomplete: boolean
+  treeCommands: Array<ApprovalTreeCommand>
+  treeComplete: boolean
 }
 
 export interface BlockParseOptions {
