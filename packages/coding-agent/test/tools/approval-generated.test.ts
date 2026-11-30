@@ -18,8 +18,13 @@ const PROGRAMS = [
 	{ name: "sudo", word: "sudo rm" },
 	{ name: "xargs", word: "xargs rm" },
 	{ name: "env", word: "env rm" },
+	{ name: "quoted rm", word: 'r"m"' },
+	{ name: "escaped rm", word: "r\\m" },
+	{ name: "ansi-c rm", word: "$'\\x72m'" },
+	{ name: "path-qualified env", word: "/usr/bin/env rm" },
+	{ name: "path-qualified xargs", word: "/usr/bin/xargs rm" },
 ];
-const FLAGS = ["", "-r", "-rf", "-fr", "--recursive", "-rf$F"];
+const FLAGS = ["", "-r", "-rf", "-fr", "--recursive", "-rf$F", "\\-rf", "\\--recursive"];
 const OPERANDS = ["keep.txt", "/", "~", "$F", '$(printf %s "$F")', "$(printf %s keep.txt)"];
 
 /** Lines whose only program word is a literal rm, with no wrapper and no unreadable word. */
