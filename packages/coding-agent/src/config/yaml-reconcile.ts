@@ -452,8 +452,13 @@ function valueEnd(src: string, pair: Pair): number {
 	return valueEndOf(src, pair.value);
 }
 
-/** Offset where a parsed node's text ends. A quoted scalar's recorded range stops early, so its quote is found. */
+/**
+ * Offset where a parsed node's text ends. A block collection's recorded range runs to the start of the next line, so its
+ * last child gives the end; a quoted scalar's recorded range stops early, so its quote is found.
+ */
 function valueEndOf(src: string, node: unknown): number {
+	if (isMap(node) && !node.flow && node.items.length > 0) return valueEnd(src, node.items[node.items.length - 1]);
+	if (isSeq(node) && !node.flow && node.items.length > 0) return valueEndOf(src, node.items[node.items.length - 1]);
 	if (isScalar(node) && (node.type === Scalar.QUOTE_DOUBLE || node.type === Scalar.QUOTE_SINGLE)) {
 		return scalarEnd(src, node);
 	}
@@ -513,7 +518,7 @@ function isBlank(src: string, start: number, end: number): boolean {
 /** The comment after a value on its last line, with the gap before it; empty when the line holds nothing else. */
 function trailingComment(src: string, at: number): string {
 	const rest = src.slice(at, endOfLine(src, at));
-	return rest.trim() === "" ? "" : rest;
+	return /\s+#.*$/.exec(rest)?.[0] ?? "";
 }
 
 function inlineText(value: unknown): string | undefined {

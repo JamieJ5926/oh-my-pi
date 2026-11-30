@@ -21,6 +21,8 @@ interface Edit {
 	/** Source owners this edit may change; "*" means the whole file is rewritten. */
 	owners: string[];
 	apply: (o: unknown) => unknown;
+	/** Text that must survive the write, such as a comment after the changed value. */
+	keep?: string[];
 }
 interface Fixture {
 	name: string;
@@ -335,7 +337,10 @@ const SPECIALS: Fixture[] = [
 			NOOP,
 			edit("quoted key changed", "struct", ["quoted key"], o => set(o, ["quoted key"], 9)),
 			edit("nested quoted key changed", "scalar", ["outer.inner key"], o => set(o, ["outer", "inner key"], "three")),
-			edit("quoted key to mapping", "struct", ["quoted key"], o => set(o, ["quoted key"], { k: 1 })),
+			{
+				...edit("quoted key to mapping", "struct", ["quoted key"], o => set(o, ["quoted key"], { k: 1 })),
+				keep: ['"quoted key":'],
+			},
 			edit("quoted key removed", "struct", ["quoted key"], o => del(o, ["quoted key"])),
 		],
 	},
@@ -466,7 +471,10 @@ const SPECIALS: Fixture[] = [
 		lines: [L("# keep", "keep"), L("last: plain   # trailing", "last"), L("tail: 1", "tail")],
 		edits: [
 			NOOP,
-			edit("scalar to multi-line", "struct", ["last"], o => set(o, ["last"], "l1\nl2")),
+			{
+				...edit("scalar to multi-line", "struct", ["last"], o => set(o, ["last"], "l1\nl2")),
+				keep: ["   # trailing"],
+			},
 			edit("scalar changed", "scalar", ["last"], o => set(o, ["last"], "changed")),
 		],
 	},
@@ -475,8 +483,42 @@ const SPECIALS: Fixture[] = [
 		lines: [L("# keep", "keep"), L("list:", "list"), L("  - a", "list[0]"), L("  - b   # keep2", "list[1]")],
 		edits: [
 			NOOP,
-			edit("item changed to multi-line", "struct", ["list[1]"], o => set(o, ["list", 1], "x\ny")),
+			{
+				...edit("item changed to multi-line", "struct", ["list[1]"], o => set(o, ["list", 1], "x\ny")),
+				keep: ["   # keep2"],
+			},
 			edit("item added", "struct", [], o => at(o, ["list"], a => [...(a as unknown[]), "c"])),
+		],
+	},
+	{
+		name: "block collection with comment",
+		lines: [
+			L("# keep", "keep"),
+			L("tools:", "tools"),
+			L("  - read   # reads files", "tools[0]"),
+			L("  - edit   # edits", "tools[1]"),
+			L("other: 1", "other"),
+		],
+		edits: [
+			NOOP,
+			{ ...edit("tools to scalar", "struct", ["tools"], o => set(o, ["tools"], "none")), keep: ["# edits"] },
+		],
+	},
+	{
+		name: "item map with comment",
+		lines: [
+			L("# keep", "keep"),
+			L("list:", "list"),
+			L("  - a: 1", "list[0]"),
+			L("    b: 2   # c", "list[0].b", "   # c"),
+			L("other: 1", "other"),
+		],
+		edits: [
+			NOOP,
+			{
+				...edit("front key added to item map", "struct", ["list[0]"], o => add(o, ["list", 0], "x", 0, 0)),
+				keep: ["# c"],
+			},
 		],
 	},
 	{
@@ -567,6 +609,9 @@ function check(f: Fixture, v: Variant, e: Edit): string[] {
 		for (const row of rows) {
 			if (row.keep && touches(row.owner, e.owners) && !out.includes(row.keep)) fails.push(`${label} KEEP`);
 		}
+	}
+	for (const text of e.keep ?? []) {
+		if (!out.includes(text)) fails.push(`${label} KEEP`);
 	}
 	if (source.includes("\r\n")) {
 		if (out.replace(/\r\n/g, "").includes("\n")) fails.push(`${label} EOL`);
