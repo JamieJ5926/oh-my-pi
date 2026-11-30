@@ -77,6 +77,27 @@ describe("cell syntax error position", () => {
 				"^",
 		],
 		[
+			"a number's trailing dot before a regex on the next line",
+			"0.\nif (true) /`a`b/;\nconst b = ;",
+			"Unexpected token (line 3, column 11)\n1 | 0.\n2 | if (true) /`a`b/;\n3 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^",
+		],
+		[
+			"a keyword-named property before a division",
+			"const ratio = obj.return / obj.total; log(`a/b`);\nconst t = `x`;\nconst b = ;",
+			"Unexpected token (line 3, column 11)\n1 | const ratio = obj.return / obj.total; log(`a/b`);\n2 | const t = `x`;\n3 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^",
+		],
+		[
+			"a private name spelled like a header keyword before a division",
+			"class A { #for(n) { return n; } m() { return this.#for(1) / `a\nb`.length; } }\nconst t = `x`;\nconst b = ;",
+			"Unexpected token (line 4, column 11)\n2 | b`.length; } }\n3 | const t = `x`;\n4 | const b = ;\n  | " +
+				" ".repeat(10) +
+				"^",
+		],
+		[
 			"two raw backticks, the first one closing the template",
 			"const s = `a\nx=`b` and `c`;\nconst b = ;",
 			"Unterminated template. (line 2, column 14)\n1 | const s = `a\n2 | x=`b` and `c`;\n  | " +

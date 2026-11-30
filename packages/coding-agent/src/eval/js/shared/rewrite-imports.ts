@@ -148,6 +148,8 @@ const FRAME_MAX_LINE_WIDTH = 120;
 // Keyword operators that may follow a template literal with no space between them.
 const TEMPLATE_KEYWORD_OPERATORS = new Set(["in", "instanceof", "as", "satisfies"]);
 const IDENTIFIER_RUN = /[\p{ID_Continue}$]+/uy;
+// A numeric literal, including its trailing dot (`0.`), so the dot is not read as member access.
+const NUMBER_LITERAL = /(?:\d|\.\d)[\p{ID_Continue}.]*/uy;
 const LINE_BREAK = /[\n\r\u2028\u2029]/g;
 // A `/` after one of these punctuators starts a regular expression literal rather than a division.
 const REGEX_PREFIX = new Set([
@@ -270,12 +272,19 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 		const memberName = afterDot;
 		prevWord = undefined;
 		afterDot = false;
+		if (/\d/.test(ch) || (ch === "." && /\d/.test(code[i + 1] ?? ""))) {
+			NUMBER_LITERAL.lastIndex = i;
+			i += NUMBER_LITERAL.exec(code)?.[0].length ?? 1;
+			regexAllowed = false;
+			continue;
+		}
 		IDENTIFIER_RUN.lastIndex = i;
 		const word = IDENTIFIER_RUN.exec(code)?.[0];
 		if (word !== undefined) {
 			// `for await (` opens a header like `for (`; a name after `.` is a property, not a keyword.
 			if (!memberName) prevWord = word === "await" && precedingWord === "for" ? "for" : word;
-			regexAllowed = REGEX_KEYWORDS.has(word);
+			// A property name is not a keyword, so it never starts a regex after it.
+			regexAllowed = !memberName && REGEX_KEYWORDS.has(word);
 			i += word.length;
 		} else if (ch === "/" && regexAllowed) {
 			i = regexLiteralEnd(code, i + 1);
@@ -310,7 +319,8 @@ function earlyTemplateCloseBefore(code: string, before: number): number | undefi
 			i += 2;
 		} else {
 			regexAllowed = REGEX_PREFIX.has(ch);
-			afterDot = ch === ".";
+			// `#` starts a private name, which is a member name too (`this.#for`).
+			afterDot = ch === "." || ch === "#";
 			i++;
 		}
 	}
