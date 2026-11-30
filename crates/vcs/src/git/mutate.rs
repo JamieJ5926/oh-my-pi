@@ -1963,9 +1963,10 @@ fn resolve_checkout_target(
 	Ok((resolve_commit(repo, branch.as_deref().unwrap_or(rev))?, branch))
 }
 
-/// `exec_bits` takes each file's executable bit from the index. Only a new worktree
-/// needs it: with `core.filemode` off, git leaves a local exec-bit edit alone on
-/// checkout and reset, so an existing worktree must keep it too.
+/// `exec_bits` sets each clean file's executable bit from the index before the write.
+/// Only a new worktree passes it: an existing worktree's clean files keep their local
+/// bits, and a failure there must not leave the checkout half written. Every rewritten
+/// file takes its index bit, as git does, whatever `core.filemode` says.
 fn checkout_tree(
 	owner: &GitRepo,
 	repo: &gix::Repository,
@@ -2022,11 +2023,9 @@ fn checkout_tree(
 	// Git writes each entry's executable bit on checkout whatever core.filemode
 	// says; gix takes its capability from core.filemode and drops the bit when
 	// off.
-	if exec_bits {
-		#[cfg(unix)]
-		{
-			opts.fs.executable_bit = true;
-		}
+	#[cfg(unix)]
+	{
+		opts.fs.executable_bit = true;
 	}
 	let progress = gix::progress::Discard;
 	let interrupt = std::sync::atomic::AtomicBool::new(false);
