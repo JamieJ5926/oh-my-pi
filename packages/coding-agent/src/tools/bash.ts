@@ -210,7 +210,7 @@ const TEXT_ONLY_COMMANDS = new Set([
 const TEXT_ONLY_GIT_SUBCOMMANDS = new Set(["add", "blame", "diff", "log", "show", "status"]);
 
 /** Whether an rm operand is one of the protected roots that RM_PROTECTED_TARGET names. */
-const RM_PROTECTED_OPERAND = new RegExp(`^(?:${RM_PROTECTED_TARGET.source})$`, "u");
+const RM_PROTECTED_OPERAND = new RegExp(`^(?:${RM_PROTECTED_TARGET.source})$`, "iu");
 
 /**
  * Whether one simple command is a critical rm: its command word is rm, and it either passes
