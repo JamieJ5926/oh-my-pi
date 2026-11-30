@@ -2029,10 +2029,11 @@ fn checkout_tree(
 	}
 	let progress = gix::progress::Discard;
 	let interrupt = std::sync::atomic::AtomicBool::new(false);
-	// Git leaves a file's local exec bit alone when its bytes match the index, so keep
-	// those modes across the checkout, which would otherwise set the index bit.
+	// With core.filemode off git leaves a file's local exec bit alone when its content
+	// matches the index, so keep those modes across the checkout, which would set the
+	// index bit. With it on, an exec-bit edit is a change and takes the index bit.
 	#[cfg(unix)]
-	let local_modes = if exec_bits {
+	let local_modes = if exec_bits || !filemode_is_off(repo) {
 		Vec::new()
 	} else {
 		unchanged_content_modes(owner.root(), repo, &target)?
@@ -2318,13 +2319,15 @@ fn unchanged_content_modes(
 	index: &gix::index::File,
 ) -> Result<Vec<(PathBuf, u32)>> {
 	use std::os::unix::fs::PermissionsExt;
+	let mut filter = WorktreeFilter::staging(repo, "git checkout")?;
 	let mut modes = Vec::new();
 	for entry in index.entries() {
 		let executable = entry.mode == gix::index::entry::Mode::FILE_EXECUTABLE;
 		if !executable && entry.mode != gix::index::entry::Mode::FILE {
 			continue;
 		}
-		let full = root.join(entry.path(index).to_path_lossy());
+		let path = entry.path(index).to_str_lossy().into_owned();
+		let full = root.join(&path);
 		if !parents_stay_under(root, &full) {
 			continue;
 		}
@@ -2338,14 +2341,19 @@ fn unchanged_content_modes(
 		if (mode & 0o100 != 0) == executable {
 			continue;
 		}
-		let blob = repo
-			.find_object(entry.id)
-			.map_err(|e| Error::backend("git checkout", e))?;
-		if fs::read(&full)? == blob.data {
+		// Hashed through the checkout's own filters, so a CRLF or smudged file counts as
+		// unchanged when its index entry says so, as `checkout_conflicts` decides it.
+		if worktree_id(repo, &mut filter, root, &path, entry.mode)? == Some(entry.id) {
 			modes.push((full, mode));
 		}
 	}
 	Ok(modes)
+}
+
+/// Whether `core.fileMode` is false, the setting under which git ignores exec-bit edits.
+#[cfg(unix)]
+fn filemode_is_off(repo: &gix::Repository) -> bool {
+	repo.config_snapshot().boolean("core.fileMode") == Some(false)
 }
 
 /// Put back the modes `unchanged_content_modes` recorded.
@@ -4014,6 +4022,21 @@ mod tests {
 
 		let mode = fs::metadata(temp.path().join("run.sh")).unwrap().permissions().mode();
 		assert_eq!(mode & 0o111, 0o111, "reset --hard left the rewritten 100755 run.sh without exec");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn reset_hard_with_filemode_on_restores_an_exec_bit_edit_to_the_index() {
+		use std::os::unix::fs::PermissionsExt;
+
+		let (temp, repo) = fixture();
+		// core.filemode is on by default, so an exec-bit edit is a change that reset --hard
+		// must undo: git gives a back its index mode 644.
+		fs::set_permissions(temp.path().join("a"), fs::Permissions::from_mode(0o755)).unwrap();
+		repo.reset(ResetMode::Hard, None).unwrap();
+
+		let mode = fs::metadata(temp.path().join("a")).unwrap().permissions().mode();
+		assert_eq!(mode & 0o111, 0, "reset --hard kept a's exec-bit edit with core.filemode on");
 	}
 
 	#[cfg(unix)]
