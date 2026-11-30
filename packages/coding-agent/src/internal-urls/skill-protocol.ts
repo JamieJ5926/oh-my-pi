@@ -109,7 +109,7 @@ async function skillTargetPath(
 ): Promise<SkillTarget> {
 	let resolvedPath: string;
 	if (!urlPath || urlPath === "/") {
-		resolvedPath = path.resolve(directory ? skill.baseDir : (skill.readPath ?? skill.filePath));
+		resolvedPath = path.resolve(directory ? skill.baseDir : skill.filePath);
 	} else {
 		const relativePath = decodeURIComponent(urlPath.slice(1));
 		validateRelativePath(relativePath, "skill");
@@ -118,6 +118,10 @@ async function skillTargetPath(
 		if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
 			throw new Error("Path traversal is not allowed");
 		}
+	}
+	// The instruction file of a plugin skill is read from the path discovery checked, not from the link.
+	if (!directory && skill.readPath !== undefined && resolvedPath === path.resolve(skill.filePath)) {
+		resolvedPath = skill.readPath;
 	}
 	// Agent Plugin skills (§4.1): every target, including the bare instruction
 	// file and base directory, must canonically resolve within the plugin root.

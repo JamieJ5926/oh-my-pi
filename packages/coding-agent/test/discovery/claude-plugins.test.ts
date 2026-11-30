@@ -279,6 +279,12 @@ describe("skill discovery containment", () => {
 			const resolved = await new SkillProtocolHandler().resolve(parseInternalUrl("skill://swap-skill")!, { skills });
 			expect(String(resolved.content)).not.toContain("OUTSIDE CONTENT");
 			expect(String(resolved.content)).toContain("INSIDE CONTENT");
+
+			const relative = await new SkillProtocolHandler().resolve(parseInternalUrl("skill://swap-skill/SKILL.md")!, {
+				skills,
+			});
+			expect(String(relative.content)).not.toContain("OUTSIDE CONTENT");
+			expect(String(relative.content)).toContain("INSIDE CONTENT");
 		},
 	);
 
