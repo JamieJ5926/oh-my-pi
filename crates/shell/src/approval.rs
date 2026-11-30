@@ -717,6 +717,10 @@ impl SegmentCollector {
 						},
 					}
 				}
+				// A redirect writes a file that a later command can run (a git hook), so the line is not literal.
+				if !cmd.redirs().is_empty() {
+					literal = false;
+				}
 				self.tree.push(TreeCommand { argv, literal });
 				if !cmd.redirs().is_empty() {
 					let raw_cmd = span_text(src, cmd.span()).trim();
@@ -875,8 +879,14 @@ impl SegmentCollector {
 					self.incomplete = true;
 					return;
 				}
+				// Only the tree takes the body's commands: its text is not a restriction segment.
 				match parse_all(text.as_bytes(), self.features) {
-					Ok(body) => self.collect_program(&body, text, depth + 1),
+					Ok(body) => {
+						let mut inner = SegmentCollector::new(self.features);
+						inner.collect_program(&body, text, depth + 1);
+						self.tree.append(&mut inner.tree);
+						self.incomplete |= inner.incomplete;
+					},
 					Err(_) => self.incomplete = true,
 				}
 				if !hd.quoted() {
@@ -1618,7 +1628,7 @@ mod tests {
 		let b1 = analyze_approval("echo $'it\\'s'; rm -rf /", ApprovalDialect::Bash);
 		assert!(b1.valid && b1.tree_complete);
 		assert_eq!(tree_argv(&b1), vec![words(&["echo", "it's"]), words(&["rm", "-rf", "/"])]);
-		assert_eq!(b1.tree_commands.iter().map(|c| c.literal).collect::<Vec<_>>(), [false, true]);
+		assert_eq!(b1.tree_commands.iter().map(|c| c.literal).collect::<Vec<_>>(), [true, true]);
 
 		let b2 = analyze_approval("echo a\\ #b; rm -rf /", ApprovalDialect::Bash);
 		assert!(b2.valid && b2.tree_complete);
