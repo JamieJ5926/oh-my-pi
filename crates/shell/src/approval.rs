@@ -77,8 +77,8 @@ pub struct BashApprovalAnalysis {
 	pub restriction_incomplete: bool,
 	/// Every simple command the walk reached, including those in substitutions.
 	pub tree_commands:          Vec<TreeCommand>,
-	/// True when the walk read the whole tree. False for a heredoc body, which is
-	/// data that a pipe into a shell runs, and for an unread nested body.
+	/// True when the walk read the whole tree: every heredoc body parses as a
+	/// program and every nested body was read.
 	pub tree_complete:          bool,
 }
 
@@ -647,12 +647,11 @@ struct SegmentCollector {
 	out:        Vec<String>,
 	incomplete: bool,
 	tree:       Vec<TreeCommand>,
-	heredoc:    bool,
 }
 
 impl SegmentCollector {
 	const fn new(features: Features) -> Self {
-		Self { features, out: Vec::new(), incomplete: false, tree: Vec::new(), heredoc: false }
+		Self { features, out: Vec::new(), incomplete: false, tree: Vec::new() }
 	}
 
 	fn collect_program(&mut self, program: &Program, src: &str, depth: usize) {
@@ -866,15 +865,24 @@ impl SegmentCollector {
 	fn collect_redir_nested(&mut self, redir: Redir<'_>, src: &str, depth: usize) {
 		match redir.target() {
 			RedirTarget::Word(word) => self.collect_word_nested(word, src, depth),
-			RedirTarget::HereDoc(hd) if !hd.quoted() => {
-				self.heredoc = true;
-				if let Ok(text) = core::str::from_utf8(hd.text()) {
-					self.collect_nested_subs(text, depth + 1, true);
-				} else {
+			RedirTarget::HereDoc(hd) => {
+				let Ok(text) = core::str::from_utf8(hd.text()) else {
 					self.incomplete = true;
+					return;
+				};
+				// A pipe into a shell runs the body as a program, so the walk reads it as one.
+				if depth > MAX_ZSH_COMSUB_DEPTH {
+					self.incomplete = true;
+					return;
+				}
+				match parse_all(text.as_bytes(), self.features) {
+					Ok(body) => self.collect_program(&body, text, depth + 1),
+					Err(_) => self.incomplete = true,
+				}
+				if !hd.quoted() {
+					self.collect_nested_subs(text, depth + 1, true);
 				}
 			},
-			RedirTarget::HereDoc(_) => self.heredoc = true,
 		}
 	}
 
@@ -1238,7 +1246,7 @@ pub fn analyze_approval(command: &str, dialect: ApprovalDialect) -> BashApproval
 
 	let mut collector = SegmentCollector::new(features);
 	collector.collect_program(&program, command, 0);
-	let tree_complete = !collector.incomplete && !collector.heredoc;
+	let tree_complete = !collector.incomplete;
 
 	BashApprovalAnalysis {
 		valid: true,
@@ -1631,7 +1639,7 @@ mod tests {
 		assert!(subst.tree_commands.iter().any(|c| c.argv.first().map(String::as_str) == Some("echo") && !c.literal));
 
 		let heredoc = analyze_approval("cat <<E\n$(rm -rf /tmp/h)\nE", ApprovalDialect::Bash);
-		assert!(!heredoc.tree_complete);
+		assert!(heredoc.tree_complete);
 		assert!(heredoc.tree_commands.iter().any(|c| c.argv == words(&["rm", "-rf", "/tmp/h"])));
 
 		let branch = analyze_approval("if true; then rm -rf /tmp/b; fi", ApprovalDialect::Bash);
