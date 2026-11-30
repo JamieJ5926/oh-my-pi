@@ -264,14 +264,6 @@ const SHELL_LINE_COMMANDS = new Set([
  */
 const RM_RUN_WORD = /(?:^|[/$])(?:rm|sudo)$/i;
 
-/** A rm or sudo word in a command name that is not literal (`rm$x`, `{rm,-r,/}`, `$(echo rm)`): its run cannot be read. */
-const RM_NAME_MENTION = /(?:^|[^a-z])(?:rm|sudo)(?![a-z0-9_])/i;
-
-/** Whether a tree command's name is not literal and names rm or sudo, so the line is refused rather than read. */
-function isUnreadRmName(command: { argv: readonly string[]; literal: boolean }): boolean {
-	return !command.literal && RM_NAME_MENTION.test(command.argv[0] ?? "");
-}
-
 /**
  * Whether a bash command runs a critical rm. The parsed tree decides when the walk read all of it: a tree
  * command that is a critical rm is critical, and a complete tree of literal commands that are all judged safe
@@ -284,7 +276,8 @@ function isUnreadRmName(command: { argv: readonly string[]; literal: boolean }):
  */
 function isCriticalRemoval(command: string, analysis: BashApprovalAnalysis | null): boolean {
 	if (analysis) {
-		if (analysis.treeCommands.some(c => isCriticalRmCall(c.argv) || isUnreadRmName(c))) return true;
+		// A command whose name is not literal (`$x`, `{rm,-r,/}`, `$(echo rm)`) runs a program that cannot be read: refuse.
+		if (analysis.treeCommands.some(c => !c.nameLiteral || isCriticalRmCall(c.argv))) return true;
 		if (analysis.treeComplete && analysis.treeCommands.every(c => c.literal && isJudgedSimpleCommand(c.argv))) {
 			return false;
 		}

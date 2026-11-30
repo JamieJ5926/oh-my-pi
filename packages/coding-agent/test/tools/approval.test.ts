@@ -401,6 +401,8 @@ describe("bash critical patterns", () => {
 				"rm$x -rf /",
 				"$(echo rm) -rf /",
 				"echo 'rm -rf /' > .git/hooks/pre-commit && git commit -m x",
+				"{ echo rm -rf / ; } > .git/hooks/pre-commit && git commit -m x",
+				"$(echo r)m -rf /",
 				"eval $'\\x72m' -rf /",
 				"$'\\x73udo' rm x",
 			],
@@ -415,6 +417,7 @@ describe("bash critical patterns", () => {
 		["relative recursive removal", ["rm -rf -- ./build", "rm --recursive --force ./dist", "rm -rf dir"]],
 		["dd to null sinks", ["dd if=a of=/dev/null bs=4m count=100", "dd if=/dev/sda of=/dev/null bs=1M count=10"]],
 		["dd to stdout", ["dd if=a of=/dev/stdout", "dd if=a of=/dev/fd/1 status=none", "dd if=a of=/dev/null 2>&1"]],
+		["rm with a glob, variable, redirect or assignment", ["rm *.log", 'rm "$f"', "rm file 2>/dev/null", "FOO=1 rm x"]],
 	] satisfies [string, string[]][])("does not flag %s", (_label, commands) => {
 		for (const command of commands) expect(bashApproval(command)).toBe("exec");
 	});

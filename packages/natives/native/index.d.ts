@@ -1352,6 +1352,7 @@ export interface ApprovalSimpleCommand {
 export interface ApprovalTreeCommand {
   argv: Array<string>
   literal: boolean
+  nameLiteral: boolean
 }
 
 /**
