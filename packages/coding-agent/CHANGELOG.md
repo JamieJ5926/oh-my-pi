@@ -43,7 +43,6 @@
 
 ### Fixed
 
-- Restored syntax highlighting for single-file grep matches shown without a file header, and grep matches next to hidden context lines no longer take the colors of a comment or string those lines leave open ([#21090](https://github.com/can1357/oh-my-pi/pull/21090) by [@JustasMasiulis](https://github.com/JustasMasiulis)).
 - In Tern on a phone, which shows no tray, All agents opens the agent hub again.
 - The model picker's chart places each model at the Int and speed of the row its point selects, so another provider's stale score no longer shows a higher Int than that row.
 - The `browser.freezeOnTurnEnd` description and the browser docs no longer claim idle WebKit tabs draw nothing: they keep animating until closed or reaped by `browser.idleCloseSec` ([#21098](https://github.com/can1357/oh-my-pi/issues/21098)).
@@ -83,7 +82,6 @@
 - In Tern, Copy message on a sent prompt copies its images too: pasted into another omp composer, they attach again instead of leaving `[Image #1, …]` markers.
 - Service logs (`o2ctl services logs`, `read proc://<name>`, `omp ps logs`), `notify` lines and `ready.log` matches now read a line the service redrew in place (progress bars, spinners) once, in its last state, instead of piling every redraw and escape sequence onto one line.
 - CPU profiles in `/debug` performance reports and `omp debug profile` now cover the whole capture and show idle time as `(idle)`. Before, they kept only the last fraction of a second, charged idle gaps to whichever function ran next, and stopped the event-loop watchdog's sampler for the rest of the session.
-- After a rewind, a subagent from before the rewind that is revived (for example by an IRC message) stays in the Agent Hub, running or killed, and its transcript can be opened again.
 - Two-row tables whose row names only mention words like "new" or "previous" in passing (commit summaries, for example) no longer get an auto-drawn comparison chart.
 - `edit`: a `*** Replace Block:` with no body, followed by another operation or `*** End Patch`, now deletes the block instead of failing the whole edit.
 - Large command outputs full of lines ending in `{` or `[` (code, logs, unbalanced text) no longer stall while their JSON blocks are compacted.
@@ -136,6 +134,7 @@
 - On Linux, a prompt no longer hangs at `Working…` when `systemd-logind` doesn't answer the sleep-inhibitor call: the call gives up after 2 seconds and sleep prevention is disabled for the rest of the session ([#20307](https://github.com/can1357/oh-my-pi/issues/20307)).
 - The working row no longer keeps naming a finished tool beside the final answer; with parallel tools it falls back to the latest one still running ([#20313](https://github.com/can1357/oh-my-pi/issues/20313)).
 - Tool commands in `bash` now take several values after an array flag (`--paths a b c`), and refuse a relative path argument after a `cd` instead of silently resolving it against the session directory ([#20271](https://github.com/can1357/oh-my-pi/issues/20271), [#20288](https://github.com/can1357/oh-my-pi/pull/20288) by [@koeria](https://github.com/koeria)).
+- A JS eval cell whose raw backtick ends an untagged template literal early now names the escaping rule and the backtick's line and column in its syntax error, instead of only the parser's position ([#14275](https://github.com/can1357/oh-my-pi/issues/14275), [#21106](https://github.com/can1357/oh-my-pi/pull/21106) by [@JamieJ5926](https://github.com/JamieJ5926))
 - Tool commands in `bash` now take several values after an array flag (`--paths a b c`), and refuse a relative or omitted path argument after a `cd` instead of silently resolving it against the session directory ([#20271](https://github.com/can1357/oh-my-pi/issues/20271), [#20288](https://github.com/can1357/oh-my-pi/pull/20288) by [@koeria](https://github.com/koeria)).
 - Extension transcript presenters (`registerTranscriptPresenter`) now receive TTSR notices and todo reminders as `event` blocks, so they can compact or hide them, and are asked again when a TTSR notice gains rules ([#20994](https://github.com/can1357/oh-my-pi/issues/20994)).
 - A `context` hook or extension that returns a message without valid `content` no longer makes the next request fail with `undefined is not an object`: the message is dropped and the handler's error is reported ([#20910](https://github.com/can1357/oh-my-pi/issues/20910)).

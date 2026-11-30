@@ -605,16 +605,15 @@ async function registerPersistedSubagentsFromDir(
 			typeof existing.sessionFile === "string" &&
 			!sessionFileBelongsToRoot(existing.sessionFile, rootSessionFile);
 		if (existing && !replaceable) {
-			// A fork or rewind can copy a running, idle or killed transcript without
-			// detaching its source ref (a killed one revived after the copy runs again
-			// from its source). The copy keeps the source transcript's header id; a
+			// A fork can copy a live idle or killed transcript without detaching its
+			// source ref. The copy keeps the source transcript's header id; a
 			// separately created same-id agent does not. Report only proven copies,
 			// and never replace the live owner.
 			if (
 				existing.kind === "sub" &&
 				existing.sessionFile !== null &&
 				existing.sessionFile !== sessionFile &&
-				existing.status !== "parked"
+				(existing.status === "idle" || existing.status === "aborted")
 			) {
 				const [sourceHeaderId, copiedHeaderId] = await Promise.all([
 					readSessionHeaderId(existing.sessionFile),
