@@ -335,6 +335,7 @@ const SPECIALS: Fixture[] = [
 			NOOP,
 			edit("quoted key changed", "struct", ["quoted key"], o => set(o, ["quoted key"], 9)),
 			edit("nested quoted key changed", "scalar", ["outer.inner key"], o => set(o, ["outer", "inner key"], "three")),
+			edit("quoted key to mapping", "struct", ["quoted key"], o => set(o, ["quoted key"], { k: 1 })),
 			edit("quoted key removed", "struct", ["quoted key"], o => del(o, ["quoted key"])),
 		],
 	},
@@ -431,6 +432,51 @@ const SPECIALS: Fixture[] = [
 			NOOP,
 			edit("tagged changed", "struct", ["tagged"], o => set(o, ["tagged"], "6")),
 			edit("other changed", "scalar", ["other"], o => set(o, ["other"], 2)),
+		],
+	},
+	{
+		name: "removal then root insert",
+		lines: [
+			L("# keep", "keep"),
+			L("modelRoles:", "modelRoles"),
+			L("  default: a   # daily", "modelRoles.default", "   # daily"),
+			L("  smol: b", "modelRoles.smol"),
+			L("other: 1", "other"),
+		],
+		edits: [
+			NOOP,
+			edit("smol removed and key added after modelRoles", "struct", ["modelRoles.smol"], o => {
+				const without = del(o, ["modelRoles", "smol"]);
+				return add(without, [], "zz", 1, 1);
+			}),
+			edit("smol removed", "struct", ["modelRoles.smol"], o => del(o, ["modelRoles", "smol"])),
+		],
+	},
+	{
+		name: "flow mapping with comment",
+		lines: [
+			L("# keep", "keep"),
+			L("roles: { default: old }   # keep this comment", "roles", "   # keep this comment"),
+			L("other: 1", "other"),
+		],
+		edits: [NOOP, edit("flow value changed", "scalar", ["roles"], o => set(o, ["roles", "default"], "new"))],
+	},
+	{
+		name: "trailing comment",
+		lines: [L("# keep", "keep"), L("last: plain   # trailing", "last"), L("tail: 1", "tail")],
+		edits: [
+			NOOP,
+			edit("scalar to multi-line", "struct", ["last"], o => set(o, ["last"], "l1\nl2")),
+			edit("scalar changed", "scalar", ["last"], o => set(o, ["last"], "changed")),
+		],
+	},
+	{
+		name: "item trailing comment",
+		lines: [L("# keep", "keep"), L("list:", "list"), L("  - a", "list[0]"), L("  - b   # keep2", "list[1]")],
+		edits: [
+			NOOP,
+			edit("item changed to multi-line", "struct", ["list[1]"], o => set(o, ["list", 1], "x\ny")),
+			edit("item added", "struct", [], o => at(o, ["list"], a => [...(a as unknown[]), "c"])),
 		],
 	},
 	{

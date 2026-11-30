@@ -163,8 +163,11 @@ function editMap(ctx: Ctx, map: YAMLMap, before: Rec, after: Rec): Edit[] | unde
 			if (start !== lineStart(src, start)) return undefined;
 			edits.push({ start, end: start, text: block + eol });
 		} else {
+			// The block starts on the line after the anchor's last line, so it cannot fall inside a removal of that line.
 			const at = endOfLine(src, valueEnd(src, pairs[index]));
-			edits.push({ start: at, end: at, text: eol + block });
+			const after = nextLine(src, at);
+			if (after === at) edits.push({ start: at, end: at, text: eol + block });
+			else edits.push({ start: after, end: after, text: block + eol });
 		}
 	}
 	return edits;
@@ -276,15 +279,18 @@ function replacePair(ctx: Ctx, pair: Pair, key: string, value: unknown): Edit {
 	const start = pairStart(src, pair);
 	const keyAt = keyStart(pair);
 	const pad = " ".repeat(keyAt - lineStart(src, keyAt));
-	const end = endOfLine(src, valueEnd(src, pair));
+	const valueAt = valueEnd(src, pair);
+	const end = endOfLine(src, valueAt);
 	const lines = linesOf(stringify({ [key]: value }, { lineWidth: 0 }));
-	const anchor = anchorOf(pair.value);
-	if (anchor !== undefined) {
-		const keyText = stringify(key, { lineWidth: 0 }).trimEnd();
-		if (lines[0].startsWith(`${keyText}:`)) {
-			lines[0] = `${keyText}: &${anchor}${lines[0].slice(keyText.length + 1)}`;
-		}
+	// The key keeps its source text (quotes included) and the comment after the value keeps its gap.
+	const rendered = `${stringify(key, { lineWidth: 0 }).trimEnd()}:`;
+	if (lines[0].startsWith(rendered)) {
+		const sourceKey = src.slice(keyAt, scalarEnd(src, pair.key));
+		const anchor = anchorOf(pair.value);
+		const mark = anchor === undefined ? "" : ` &${anchor}`;
+		lines[0] = `${sourceKey}:${mark}${lines[0].slice(rendered.length)}`;
 	}
+	lines[0] += trailingComment(src, valueAt);
 	const firstPad = start === lineStart(src, start) ? pad : "";
 	const text = lines.map((line, i) => (line === "" ? line : (i === 0 ? firstPad : pad) + line)).join(eol);
 	return { start, end, text };
@@ -306,6 +312,7 @@ function replaceItem(ctx: Ctx, node: unknown, value: unknown, dash: number): Edi
 			lines[0] = `- &${anchor} ${lines[0].slice(2)}`;
 		}
 	}
+	lines[0] += trailingComment(src, range === undefined ? dash : valueEndOf(src, node));
 	const text = lines.map((line, i) => (line === "" || i === 0 ? line : pad + line)).join(eol);
 	return { start: dash, end, text };
 }
@@ -503,8 +510,14 @@ function isBlank(src: string, start: number, end: number): boolean {
 	return src.slice(start, end).trim() === "";
 }
 
+/** The comment after a value on its last line, with the gap before it; empty when the line holds nothing else. */
+function trailingComment(src: string, at: number): string {
+	const rest = src.slice(at, endOfLine(src, at));
+	return rest.trim() === "" ? "" : rest;
+}
+
 function inlineText(value: unknown): string | undefined {
-	if (typeof value === "object" && value !== null) return undefined;
+	if (value === undefined || (typeof value === "object" && value !== null)) return undefined;
 	const text = stringify(value, { lineWidth: 0 }).trimEnd();
 	return text.includes("\n") ? undefined : text;
 }
