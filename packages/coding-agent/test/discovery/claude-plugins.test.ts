@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "bun:test";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { loadCapability } from "@oh-my-pi/pi-coding-agent/capability";
 import type { MCPServer } from "@oh-my-pi/pi-coding-agent/capability/mcp";
@@ -15,6 +16,7 @@ import {
 	writeFiles,
 	writeRegistry,
 } from "../helpers/tcodingagen30-discovery-plugins";
+import { SYMLINKS_USABLE } from "../helpers/symlink-support";
 
 // Concatenation avoids the noTemplateCurlyInString lint on literal placeholder names.
 const CLAUDE_ROOT = "$" + "{CLAUDE_PLUGIN_ROOT}";
@@ -221,4 +223,49 @@ describe("listClaudePluginRoots", () => {
 		expect(find("mixed:good")).toBeDefined();
 		expect(find("mixed:bad")).toBeUndefined();
 	});
+});
+
+describe("skill discovery containment", () => {
+	const ctx = useTempHome("claude-plugins-containment-");
+
+	test.skipIf(!SYMLINKS_USABLE)(
+		"a skill directory symlinked from inside a plugin's skills dir to outside the plugin root is not loaded",
+		async () => {
+			const pluginRoot = path.join(ctx.home, ".claude", "plugins", "cache", "esc-market", "esc", "1.0.0");
+			const outsideSkill = path.join(ctx.home, "outside", "escaped-skill");
+			await writeFiles(outsideSkill, { "SKILL.md": skillMd("name: escaped-skill\ndescription: Outside") });
+			await writeFiles(pluginRoot, {
+				"skills/inside-skill/SKILL.md": skillMd("name: inside-skill\ndescription: Inside"),
+			});
+			fs.symlinkSync(outsideSkill, path.join(pluginRoot, "skills", "escaped"), "dir");
+			await writeRegistry(ctx.home, { "esc@esc-market": pluginRoot });
+
+			const { skills } = await loadSkills({ cwd: ctx.home });
+			const names = skills.map(skill => skill.name);
+			expect(names).toContain("inside-skill");
+			expect(names).not.toContain("escaped-skill");
+		},
+	);
+
+	test.skipIf(!SYMLINKS_USABLE)(
+		"an OMP extension package's skills dir symlinked to a skill outside the package is not loaded",
+		async () => {
+			const pkgRoot = path.join(ctx.home, "omp-pkg");
+			const outsideSkill = path.join(ctx.home, "outside", "omp-escaped");
+			await writeFiles(outsideSkill, { "SKILL.md": skillMd("name: omp-escaped\ndescription: Outside") });
+			await writeFiles(pkgRoot, {
+				"skills/omp-inside/SKILL.md": skillMd("name: omp-inside\ndescription: Inside"),
+			});
+			fs.symlinkSync(outsideSkill, path.join(pkgRoot, "skills", "omp-escaped"), "dir");
+
+			const { items } = await loadCapability<Skill>("skills", {
+				cwd: ctx.home,
+				providers: ["omp-plugins"],
+				extensionRoots: { explicit: [pkgRoot], mode: "explicit-only", configured: [], configuredLevel: "user" },
+			});
+			const names = items.map(skill => skill.name);
+			expect(names).toContain("omp-inside");
+			expect(names).not.toContain("omp-escaped");
+		},
+	);
 });
