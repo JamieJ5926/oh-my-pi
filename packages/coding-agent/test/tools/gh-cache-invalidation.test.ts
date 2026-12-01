@@ -155,6 +155,20 @@ describe("invalidateGithubCacheForBashCommand", () => {
 		for (const row of drop) expect(cached(row)).toBeNull();
 		for (const row of keep) expect(cached(row)?.rendered).toBe(`${row[0]}-${row[2] ?? REPO}-${row[1]}`);
 	});
+
+	it("skips the values of --attach and gh issue develop --name", () => {
+		seed(["issue", 23]);
+		seed(["issue", 2024]);
+		invalidateGithubCacheForBashCommand("gh issue comment --attach 2024 23");
+		expect(cached(["issue", 23])).toBeNull();
+		expect(cached(["issue", 2024])?.rendered).toBe(`issue-${REPO}-2024`);
+		clearAll();
+		seed(["issue", 23]);
+		seed(["issue", 7]);
+		invalidateGithubCacheForBashCommand("gh issue develop --name 7 23");
+		expect(cached(["issue", 23])).toBeNull();
+		expect(cached(["issue", 7])?.rendered).toBe(`issue-${REPO}-7`);
+	});
 });
 
 describe("GitLab bash invalidation", () => {

@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- Fixed `issue://` and `pr://` reads showing pre-edit state after a Bash `gh issue` or `gh pr` command that names several numbers or puts a value flag such as `--parent` before the number; every number the command names is now reloaded on the next read ([#10626](https://github.com/can1357/oh-my-pi/issues/10626), [#19949](https://github.com/can1357/oh-my-pi/pull/19949) by [@JamieJ5926](https://github.com/JamieJ5926))
 - Chrome panel sessions now act in the tab you sent the prompt from instead of opening a background tab, unless you ask for a new one
 - Auto-QA reports no longer carry a configured secret that the model quoted by its placeholder
 - A long advisor review no longer grows past the advisor model's context window: earlier reviews are summarized mid-review, and the review stops at the window when they cannot be
