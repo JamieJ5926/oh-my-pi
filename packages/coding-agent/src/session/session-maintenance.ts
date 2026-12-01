@@ -49,6 +49,7 @@ import {
 	shouldCompact,
 	shouldUseProviderNativeCompaction,
 } from "@oh-my-pi/pi-agent-core/compaction";
+import { V2_RETAINED_MESSAGE_TOKEN_BUDGET } from "@oh-my-pi/pi-agent-core/compaction/compaction-v2-streaming";
 import {
 	DEFAULT_PRUNE_CONFIG,
 	type PruneResult,
@@ -4429,10 +4430,13 @@ export class SessionMaintenance {
 		//   drift on denser content (e.g. dense JSON / tool-result blobs).
 		// - Summary template (intro + FILES section + grid notes) bills
 		//   ~2k tokens for typical sessions.
+		// - Retained user prompts: every rebuild of this archive puts them beside it
+		//   (session-context `retainedUserTextBlocks`), up to the V2 retained budget,
+		//   so the reserve charges the full budget the projection would not see.
 		const edgeCap = snapcompact.geometry(shape).capacity;
 		const textEdgeTokens = Math.ceil((2 * edgeCap * 1.15) / 4);
 		const SUMMARY_TEMPLATE_TOKENS = 2000;
-		const capReserve = textEdgeTokens + SUMMARY_TEMPLATE_TOKENS;
+		const capReserve = textEdgeTokens + SUMMARY_TEMPLATE_TOKENS + V2_RETAINED_MESSAGE_TOKEN_BUDGET;
 		const thresholdTokens = resolveThresholdTokens(ctxWindow, settings);
 		// The trigger counts kept turns without opaque reasoning replay bytes and
 		// sees the pending prompt too; the window fit keeps the full count.
@@ -5098,7 +5102,7 @@ export class SessionMaintenance {
 	 * {@link #computeSnapcompactMaxFrames} sizes against — a rebuilt archive
 	 * must land back under the maintenance trigger, or the next settle
 	 * re-enters the same dead-end. Cap reserve mirrors
-	 * #computeSnapcompactMaxFrames (text edges + summary template), and
+	 * #computeSnapcompactMaxFrames (text edges, summary template and the retained-prompt budget), and
 	 * `keptTailTokens` charges the kept entries AFTER the archive so the
 	 * budget mirrors what #compactionCreatedHeadroom will actually measure.
 	 * Returns 0 when not even one frame fits that budget — the rebuild could
@@ -5118,7 +5122,13 @@ export class SessionMaintenance {
 		const edgeCap = snapcompact.geometry(shape).capacity;
 		const textEdgeTokens = Math.ceil((2 * edgeCap * 1.15) / 4);
 		const SUMMARY_TEMPLATE_TOKENS = 2000;
-		const frameBudget = recoveryBandTokens - baseTokens - keptTailTokens - textEdgeTokens - SUMMARY_TEMPLATE_TOKENS;
+		const frameBudget =
+			recoveryBandTokens -
+			baseTokens -
+			keptTailTokens -
+			textEdgeTokens -
+			SUMMARY_TEMPLATE_TOKENS -
+			V2_RETAINED_MESSAGE_TOKEN_BUDGET;
 		const frameCost = snapcompact.plannedFrameTokens(shape);
 		if (frameBudget < frameCost) return 0;
 		// Same hard caps as #computeSnapcompactMaxFrames: a threshold-derived
