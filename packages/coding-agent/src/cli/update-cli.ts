@@ -1374,8 +1374,13 @@ export function buildHomebrewUpdateArgs(force: boolean): string[] {
  * omp update sets HOMEBREW_NO_ASK=1 in the brew child's environment. Homebrew 7.0.17 reads that variable to turn off
  * its confirmation prompt on upgrade and reinstall. Homebrew 5.1.0 has no HOMEBREW_NO_ASK: it asks only when HOMEBREW_ASK
  * is set, so the overlay does nothing there. The flag is not passed in argv: 5.1.0 defines `--ask` but no `--yes` for
- * upgrade and reinstall, and its option parser rejects unknown options. Whether the brew prompt is what hangs #12489 is
- * unverified.
+ * upgrade and reinstall, and its option parser rejects unknown options.
+ *
+ * A TTY is necessary but not sufficient for the prompt. Homebrew 7.0.12's `--ask` help (cmd/upgrade.rb and
+ * cmd/reinstall.rb) says a named `brew upgrade <formula>` prompts only when the plan includes packages other than that
+ * formula, and a named `brew reinstall <formula>` only when the plan includes dependencies or dependants. With no named
+ * arguments, upgrade prompts when anything would be upgraded. Whether the brew prompt is what hangs #12489 is
+ * unverified: a terminal run must show which brew command and plan actually wait.
  */
 export function buildHomebrewUpdateEnv(
 	base: Record<string, string | undefined> = process.env,
