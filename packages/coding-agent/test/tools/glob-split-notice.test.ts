@@ -46,6 +46,12 @@ describe("glob empty result after a whitespace split (issue #12179)", () => {
 		expect(await textOf(`${tempDir}/**/*nothing-matches*.md`)).toBe("No files found matching pattern");
 	});
 
+	it("does not claim a split for a documented semicolon list", async () => {
+		expect(await textOf(`${tempDir}/**/*nothing-a*.md;${tempDir}/**/*nothing-b*.md`)).toBe(
+			"No files found matching pattern",
+		);
+	});
+
 	it("finds the file when the space is written as ?, which does not split", async () => {
 		const text = await textOf(`${tempDir}/**/*deep?research*.md`);
 		expect(text).toContain("x deep research y.md");

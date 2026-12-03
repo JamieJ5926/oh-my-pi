@@ -247,7 +247,9 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 						mixedLocalPaths: urlFilesystem,
 					});
 			const splitNotice =
-				!this.#customOps && rawPatternInputs.length > effectivePaths.length
+				!this.#customOps &&
+				rawPatternInputs.length > effectivePaths.length &&
+				effectivePaths.some(entry => /\s/.test(entry) && !/[;,]/.test(entry))
 					? `Pattern was split into ${rawPatternInputs.length} entries: ${rawPatternInputs.map(entry => `\`${entry}\``).join(", ")}. An empty result does not prove absence.`
 					: undefined;
 			const rawPatterns = rawPatternInputs.map(input => normalizePathLikeInput(input).replace(/\\/g, "/"));
