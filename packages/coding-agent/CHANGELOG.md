@@ -10,6 +10,7 @@
 
 ### Added
 
+- ACP clients can delete a session with `session/delete`, which closes it and removes its transcript; the agent advertises this as `sessionCapabilities.delete` ([#19864](https://github.com/can1357/oh-my-pi/issues/19864))
 - Bash and eval now report small text edits in sibling worktrees, ovnfs checkouts, and plain folders, not just the starting repository. Commit drafts stay repo-scoped; ignored files, known credentials, private omp state, binary files and files over 4 MiB are not recorded.
 - `/model <model>` switches the session model in the TUI, like `/switch`; both take a speed suffix (`/model opus:fast`, `/switch gpt-5.5:xhigh:ultrafast`) that sets the main session's service tier after the switch
 - `--model` accepts the same speed suffix as model mentions (`omp --model opus:fast`, `--model gpt-5.5:xhigh:ultrafast`), starting the session on that service tier; a speed the model cannot run is refused
