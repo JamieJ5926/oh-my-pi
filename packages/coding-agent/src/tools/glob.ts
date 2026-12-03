@@ -246,6 +246,10 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 						splitter: parseFindPattern,
 						mixedLocalPaths: urlFilesystem,
 					});
+			const splitNotice =
+				!this.#customOps && rawPatternInputs.length > effectivePaths.length
+					? `Pattern was split into ${rawPatternInputs.length} entries: ${rawPatternInputs.map(entry => `\`${entry}\``).join(", ")}. An empty result does not prove absence.`
+					: undefined;
 			const rawPatterns = rawPatternInputs.map(input => normalizePathLikeInput(input).replace(/\\/g, "/"));
 			const aliasResolvedPatterns = this.#rootPathAlias
 				? rawPatterns.map(pattern => (/^\/+$/.test(pattern) ? "." : pattern))
@@ -342,6 +346,7 @@ export class GlobTool implements AgentTool<typeof findSchema, GlobToolDetails> {
 					// absence — never emit the definitive "No files found" claim next
 					// to a timeout notice (the two statements contradict each other).
 					const parts = opts?.timedOut ? [] : ["No files found matching pattern"];
+					if (splitNotice && !opts?.timedOut) parts.push(splitNotice);
 					if (notice) parts.push(notice);
 					if (missingPathsNote) parts.push(missingPathsNote);
 					// Zero results is useless regardless of notices: the follow-up
