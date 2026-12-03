@@ -4,9 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { getConfigRootDir, setAgentDir } from "@oh-my-pi/pi-utils";
 import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { createAcpConnection } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-mode";
+import { createAcpConnection, type AcpSessionFactory } from "@oh-my-pi/pi-coding-agent/modes/acp/acp-mode";
 import { closeSessionIndex } from "@oh-my-pi/pi-coding-agent/session/session-index";
-import { ClientSideConnection, ndJsonStream } from "@oh-my-pi/pi-utils/acp";
+import { ndJsonStream } from "@oh-my-pi/pi-utils/acp";
 import { createTestSession, disposeTestSessions } from "./helpers/t-agent-session-7";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -26,72 +26,103 @@ afterEach(async () => {
 	for (const root of cleanupRoots.splice(0)) await fs.promises.rm(root, { recursive: true, force: true });
 });
 
-async function connect(sessionFactory: Parameters<typeof createAcpConnection>[1]) {
-	const clientToAgent = new TransformStream<Uint8Array>();
-	const agentToClient = new TransformStream<Uint8Array>();
-	const client = new ClientSideConnection(
-		() => ({
-			requestPermission: async () => ({ outcome: { outcome: "selected", optionId: "allow_once" } }),
-			sessionUpdate: async () => {},
-		}),
-		ndJsonStream(clientToAgent.writable, agentToClient.readable),
-	);
-	const server = createAcpConnection(ndJsonStream(agentToClient.writable, clientToAgent.readable), sessionFactory);
+type JsonRpcResponse = { id: number; result?: Record<string, unknown>; error?: { code: number; message: string } };
+
+/**
+ * A raw JSON-RPC peer over newline-delimited JSON, as an external ACP client would speak it.
+ * Lines the agent sends without a matching id (notifications, agent-initiated requests) are ignored.
+ */
+async function connectRawPeer(sessionFactory: AcpSessionFactory) {
+	const toAgent = new TransformStream<Uint8Array>();
+	const toClient = new TransformStream<Uint8Array>();
+	const server = createAcpConnection(ndJsonStream(toClient.writable, toAgent.readable), sessionFactory);
+	const writer = toAgent.writable.getWriter();
+	const pending = new Map<number, (message: JsonRpcResponse) => void>();
+	const reading = (async () => {
+		const decoder = new TextDecoder();
+		const reader = toClient.readable.getReader();
+		let buffered = "";
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffered += decoder.decode(value, { stream: true });
+			for (let newline = buffered.indexOf("\n"); newline >= 0; newline = buffered.indexOf("\n")) {
+				const line = buffered.slice(0, newline);
+				buffered = buffered.slice(newline + 1);
+				if (!line.trim()) continue;
+				const message = JSON.parse(line) as JsonRpcResponse;
+				const resolve = typeof message.id === "number" ? pending.get(message.id) : undefined;
+				if (resolve) {
+					pending.delete(message.id);
+					resolve(message);
+				}
+			}
+		}
+	})();
+	const encoder = new TextEncoder();
+	let nextId = 1;
 	return {
-		client,
+		request: (method: string, params: Record<string, unknown>): Promise<JsonRpcResponse> => {
+			const id = nextId++;
+			const response = new Promise<JsonRpcResponse>(resolve => pending.set(id, resolve));
+			void writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`));
+			return response;
+		},
 		close: async () => {
-			await clientToAgent.writable.close();
+			await writer.close();
 			await server.closed;
-			await agentToClient.writable.close();
-			await client.closed;
+			await toClient.writable.close();
+			await reading;
 		},
 	};
 }
 
+async function prepareAgentDir(): Promise<{ cwd: string }> {
+	const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-c14-acp-"));
+	cleanupRoots.push(root);
+	const agentDir = path.join(root, "agent");
+	const cwd = path.join(root, "cwd");
+	for (const dir of [agentDir, cwd]) await fs.promises.mkdir(dir, { recursive: true });
+	setAgentDir(agentDir);
+	await Settings.init({ agentDir, inMemory: true });
+	return { cwd };
+}
+
 describe("C14 ACP session/delete (#19864)", () => {
 	it("advertises sessionCapabilities.delete on initialize", async () => {
-		const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-c14-acp-"));
-		cleanupRoots.push(root);
-		const agentDir = path.join(root, "agent");
-		await fs.promises.mkdir(agentDir, { recursive: true });
-		setAgentDir(agentDir);
-		await Settings.init({ agentDir, inMemory: true });
-
+		await prepareAgentDir();
 		const { session } = createTestSession({ sessionManager: "persisted" });
-		const { client, close } = await connect(async () => session);
+		const peer = await connectRawPeer(async () => session);
 		try {
-			const response = await client.initialize({ protocolVersion: 1, clientCapabilities: {} });
-			expect(response.agentCapabilities?.sessionCapabilities?.delete).toEqual({});
+			const response = await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+			expect(response.error).toBeUndefined();
+			expect(response.result?.agentCapabilities).toMatchObject({
+				sessionCapabilities: { delete: {} },
+			});
 		} finally {
-			await close();
+			await peer.close();
 		}
 	});
 
 	it("session/delete removes the live session's transcript file", async () => {
-		const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-c14-acp-"));
-		cleanupRoots.push(root);
-		const agentDir = path.join(root, "agent");
-		const cwd = path.join(root, "cwd");
-		for (const dir of [agentDir, cwd]) await fs.promises.mkdir(dir, { recursive: true });
-		setAgentDir(agentDir);
-		await Settings.init({ agentDir, inMemory: true });
-
+		const { cwd } = await prepareAgentDir();
 		const { session } = createTestSession({ sessionManager: "persisted" });
-		const { client, close } = await connect(async () => session);
+		const peer = await connectRawPeer(async () => session);
 		try {
-			await client.initialize({ protocolVersion: 1, clientCapabilities: {} });
-			const { sessionId } = await client.newSession({ cwd, mcpServers: [] });
+			await peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+			const created = await peer.request("session/new", { cwd, mcpServers: [] });
+			expect(created.error).toBeUndefined();
+			const sessionId = created.result?.sessionId as string;
 			await session.sessionManager.flush();
 			const transcript = session.sessionManager.getSessionFile();
 			expect(transcript).toBeDefined();
 			expect(fs.existsSync(transcript!)).toBe(true);
 
-			// Before the fix this request has no handler and the agent answers with an error.
-			await client.request("session/delete", { sessionId });
-
+			const deleted = await peer.request("session/delete", { sessionId });
+			expect(deleted.error).toBeUndefined();
 			expect(fs.existsSync(transcript!)).toBe(false);
 		} finally {
-			await close();
+			await peer.close();
 		}
 	});
 });
