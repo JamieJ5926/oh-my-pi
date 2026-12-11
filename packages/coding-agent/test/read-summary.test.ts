@@ -224,4 +224,20 @@ describe("read summary", () => {
 		expect(gapRows).toHaveLength(20);
 		expect(text).not.toContain("\n…\n");
 	});
+
+	it("gives every brace-merged row a recovery range when rows are unnumbered (#17041)", async () => {
+		const functions = Array.from(
+			{ length: 3 },
+			(_, i) => `export function fn${i}(a: number): number {\n\tconst v = a;\n\tconst w = v + ${i};\n\treturn w;\n}`,
+		).join("\n\n");
+		await Bun.write(temp.join("brace.ts"), `${functions}\n`);
+		const { text } = await read("brace.ts", { "edit.mode": "replace", readLineNumbers: false });
+		const mergedRows = text.split("\n").filter(line => /^\d+-\d+:export function fn\d/.test(line));
+		expect(mergedRows).toHaveLength(3);
+		const third = mergedRows[2].match(/^(\d+-\d+):(export function fn2\(a: number\): number \{ … \})$/);
+		expect(third?.[2]).toBe("export function fn2(a: number): number { … }");
+		const reread = await read(`brace.ts:${third?.[1]}`, { "edit.mode": "replace", readLineNumbers: false });
+		expect(reread.text).toContain("export function fn2(a: number): number {");
+		expect(reread.text).toContain("\treturn w;");
+	});
 });
