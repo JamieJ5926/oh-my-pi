@@ -537,6 +537,52 @@ describe("persisted subagent revival", () => {
 		expect([created.options?.restrictToolNames, created.options?.customTools]).toEqual([undefined, undefined]);
 	});
 
+	it("refuses to wake an isolated session and names why, even when the workspace still exists", async () => {
+		// A retained workspace (capture/persist failure) still passes the cwd probe,
+		// so the stamped contract — not directory existence — must gate revival.
+		// Otherwise a restart + Hub message revives the agent in the parent cwd,
+		// outside isolation. The wake error must say that, not read like a missing
+		// registration (#16448).
+		AgentRegistry.resetGlobalForTests();
+		AgentLifecycleManager.resetGlobalForTests();
+		const cwd = makeTempDir();
+		const sessionFile = await createPersistedSession(cwd, { isolated: true });
+		const ref = AgentRegistry.global().register(createRef(sessionFile));
+		const lifecycle = AgentLifecycleManager.global();
+		lifecycle.setPersistedSubagentReviverFactory(createFactory(cwd), () => 0);
+		try {
+			await expect(lifecycle.ensureLive(ref.id)).rejects.toThrow(
+				/is parked and cannot be resumed: it ran isolated.*history:\/\/persisted-restricted/,
+			);
+			expect(ref.session).toBeNull();
+		} finally {
+			AgentLifecycleManager.resetGlobalForTests();
+			AgentRegistry.resetGlobalForTests();
+		}
+	});
+
+	it("names the missing workspace when a parked subagent cannot be woken", async () => {
+		AgentRegistry.resetGlobalForTests();
+		AgentLifecycleManager.resetGlobalForTests();
+		const cwd = makeTempDir();
+		const written = await createPersistedSession(cwd, {});
+		// The transcript lives under the workspace; move it out so only the workspace is gone.
+		const sessionFile = path.join(makeTempDir(), "gone.jsonl");
+		fs.renameSync(written, sessionFile);
+		fs.rmSync(cwd, { recursive: true, force: true });
+		const ref = AgentRegistry.global().register(createRef(sessionFile));
+		const lifecycle = AgentLifecycleManager.global();
+		lifecycle.setPersistedSubagentReviverFactory(createFactory(cwd), () => 0);
+		try {
+			await expect(lifecycle.ensureLive(ref.id)).rejects.toThrow(
+				/is parked and cannot be resumed: its workspace .* no longer exists/,
+			);
+		} finally {
+			AgentLifecycleManager.resetGlobalForTests();
+			AgentRegistry.resetGlobalForTests();
+		}
+	});
+
 	it("cold-revives a subagent with the MCP servers it spawned with", async () => {
 		MCPManager.setInstance(
 			fakeMcpManager(() => [
