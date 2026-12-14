@@ -46,7 +46,6 @@ import {
 	inputBlocks,
 	type Ledger,
 	lateToolResultPrompt,
-	ledgerDevelopers,
 	ledgerEntries,
 	planTurn,
 	replayPrompt,
@@ -251,7 +250,6 @@ export class AgyHost implements ProviderSessionState {
 		if (!this.#conversation || !this.#ledger) return undefined;
 		const digests = new Set<string>();
 		for (const entry of this.#ledger.entries) digests.add(entry.turnDigest ?? entry.digest);
-		for (const developer of this.#ledger.developers ?? []) digests.add(developer.digest);
 		return digests;
 	}
 
@@ -806,11 +804,7 @@ export class AgyHost implements ProviderSessionState {
 		const transcript = [...step.messages, step.writer.output];
 		const digest = transcriptDigest(transcript);
 		step.writer.finish("toolUse", { type: "antigravityCli", conversationId, digest });
-		this.#ledger = {
-			entries: ledgerEntries(transcript),
-			developers: ledgerDevelopers(transcript),
-			pendingToolCallId: pending.call.id,
-		};
+		this.#ledger = { entries: ledgerEntries(transcript), pendingToolCallId: pending.call.id };
 		step.done.resolve();
 		// Its hold limit passed while queued; omp still runs it and agy receives the result in a new turn.
 		if (pending.expired) this.#detach(pending);
@@ -955,7 +949,7 @@ export class AgyHost implements ProviderSessionState {
 			digest,
 			checkpoint,
 		});
-		this.#ledger = { entries: ledgerEntries(transcript), developers: ledgerDevelopers(transcript) };
+		this.#ledger = { entries: ledgerEntries(transcript) };
 		step.done.resolve();
 	}
 

@@ -4,8 +4,10 @@ import {
 	planTurn,
 	replayPrompt,
 	toolResultDelivery,
+	transcriptDigest,
 } from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
-import type { ImageContent, Message, TextContent, UserMessage } from "@oh-my-pi/pi-ai/types";
+import type { DeveloperMessage, ImageContent, Message, TextContent, UserMessage } from "@oh-my-pi/pi-ai/types";
+import { kTransientControl } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { assistantMessage, toolResultMessage } from "./helpers/uai2";
 
 function user(content: string | (TextContent | ImageContent)[]): UserMessage {
@@ -160,6 +162,76 @@ describe("antigravity-cli planTurn", () => {
 		const ledger = { entries: ledgerEntries(messages) };
 		messages[0] = user(replacement);
 		expect(planTurn([...messages, user("next")], ledger).kind).toBe("fresh");
+	});
+});
+
+describe("antigravity-cli durable developer rows", () => {
+	const developer = (content: string): DeveloperMessage => ({ role: "developer", content, timestamp: 0 });
+	const done = () => assistantMessage([{ type: "text", text: "done" }], { stopReason: "stop" });
+
+	it("plans fresh when a durable @file-mode probe changes (OLD -> NEW), even after pruning", () => {
+		const probeOld = developer('<file path="foo.ts">old</file>');
+		const probeNew = developer('<file path="foo.ts">new</file>');
+		const messages = [...turn(), probeOld];
+		const ledger = { entries: ledgerEntries(messages) };
+		const pruned = turn();
+		pruned[2] = toolResultMessage("agy_1", "[Uneventful result elided]", { prunedAt: 1 });
+		expect(planTurn([...pruned, probeNew, user("next")], ledger).kind).toBe("fresh");
+	});
+
+	it("resumes when a marked-transient control is dropped and a pruned result stays, sending only new tail input", () => {
+		const prior: DeveloperMessage = {
+			role: "developer",
+			content: "delegate",
+			timestamp: 0,
+			[kTransientControl]: "vibe",
+		};
+		const messages = turn();
+		const ledger = { entries: ledgerEntries([prior, ...messages]) };
+		messages[2] = toolResultMessage("agy_1", "elided", { prunedAt: 1 });
+		const next = [{ ...prior, content: "delegate again" }, user("check bar")];
+		expect(planTurn([...messages, ...next], ledger)).toEqual({ kind: "resume", toolResult: undefined, input: next });
+		expect(planTurn([prior, ...messages, ...next], ledger)).toEqual({
+			kind: "resume",
+			toolResult: undefined,
+			input: next,
+		});
+	});
+
+	it("does not resume when a durable developer row is inserted mid-prefix", () => {
+		const base = turn();
+		const ledger = { entries: ledgerEntries(base) };
+		const inserted = [base[0], developer("new guidance"), ...base.slice(1), user("next")];
+		expect(planTurn(inserted, ledger).kind).toBe("fresh");
+	});
+
+	it("does not resume when durable developer rows are reordered", () => {
+		const base = [developer("first"), user("check foo"), developer("second"), done()];
+		const ledger = { entries: ledgerEntries(base) };
+		const reordered = [developer("second"), user("check foo"), developer("first"), done(), user("next")];
+		expect(planTurn(reordered, ledger).kind).toBe("fresh");
+	});
+
+	it("resumes on a developer-only tail", () => {
+		const base = turn();
+		const ledger = { entries: ledgerEntries(base) };
+		const tailDev = developer("only tail");
+		expect(planTurn([...base, tailDev], ledger)).toEqual({ kind: "resume", toolResult: undefined, input: [tailDev] });
+	});
+
+	it("plans fresh (not restore) when a durable developer row is inserted before the checkpoint", () => {
+		const dev = developer("guide");
+		const answer = done();
+		const transcript = [user("continue"), dev, answer];
+		answer.providerPayload = {
+			type: "antigravityCli",
+			conversationId: "original",
+			digest: transcriptDigest(transcript),
+			checkpoint: { steps: 2, generations: 1, executions: 1 },
+		};
+		const suffix = [answer, user("next")];
+		expect(planTurn([user("continue"), dev, ...suffix], undefined).kind).toBe("restore");
+		expect(planTurn([user("continue"), developer("inserted"), dev, ...suffix], undefined).kind).toBe("fresh");
 	});
 });
 

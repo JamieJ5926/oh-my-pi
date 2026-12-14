@@ -5,6 +5,7 @@
 ### Fixed
 
 - Fixed Antigravity CLI losing its live conversation when a rebuilt transcript drops developer (plan/vibe/prewalk) rows that were never persisted, by excluding developer rows from the transcript digest and ledger ([#22793](https://github.com/can1357/oh-my-pi/issues/22793) by [@JamieJ5926](https://github.com/JamieJ5926)).
+- Antigravity CLI now keeps durable developer rows in its transcript identity while excluding only marked-transient controls (plan/vibe/continuation), so a changed durable probe, inserted or reordered durable row, or durable row inserted before a checkpoint correctly reseeds instead of resuming or restoring past it ([#22793](https://github.com/can1357/oh-my-pi/issues/22793), [#22855](https://github.com/can1357/oh-my-pi/pull/22855) by [@J4ck1e2000](https://github.com/J4ck1e2000)).
 
 ## [19.6.1] - 2026-12-14
 

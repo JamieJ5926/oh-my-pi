@@ -227,6 +227,9 @@ export function copyPerCallContextMessage(
 }
 
 /** True when a message was synthesized for the current provider call. */
+/** A live developer directive omitted from saved history. Object spread preserves it; JSON does not. */
+export const kTransientControl = Symbol("agent.message.transientControl");
+
 export function isPerCallContextMessage(message: PerCallContextMessageCarrier | null | undefined): boolean {
 	return message?.[kPerCallContextMessage] === true;
 }
