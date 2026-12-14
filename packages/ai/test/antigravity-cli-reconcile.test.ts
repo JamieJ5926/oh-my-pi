@@ -4,12 +4,24 @@ import {
 	planTurn,
 	replayPrompt,
 	toolResultDelivery,
+	transcriptDigest,
 } from "@oh-my-pi/pi-ai/providers/antigravity-cli/reconcile";
-import type { ImageContent, Message, TextContent, UserMessage } from "@oh-my-pi/pi-ai/types";
+import type {
+	DeveloperMessage,
+	ImageContent,
+	Message,
+	TextContent,
+	UserMessage,
+} from "@oh-my-pi/pi-ai/types";
+import { kTransientControl } from "@oh-my-pi/pi-ai/utils/block-symbols";
 import { assistantMessage, toolResultMessage } from "./helpers/uai2";
 
 function user(content: string | (TextContent | ImageContent)[]): UserMessage {
 	return { role: "user", content, timestamp: 0 };
+}
+
+function developer(content: string): DeveloperMessage {
+	return { role: "developer", content, attribution: "user", timestamp: 0 };
 }
 
 function img(data: string): ImageContent {
@@ -121,6 +133,80 @@ describe("antigravity-cli planTurn", () => {
 			toolResult: undefined,
 			input: [next2],
 		});
+	});
+
+	it("does not restore when a durable developer @file row changed", () => {
+		const base: Message[] = [
+			user("check foo"),
+			developer("<file path=\"foo\">OLD</file>"),
+			assistantMessage([{ type: "text", text: "done" }], { stopReason: "stop" }),
+		];
+		const answer = base[2] as Extract<Message, { role: "assistant" }>;
+		answer.providerPayload = {
+			type: "antigravityCli",
+			conversationId: "original",
+			digest: transcriptDigest(base),
+			checkpoint: { steps: 1, generations: 1, executions: 1 },
+		};
+		const changed: Message[] = [user("check foo"), developer("<file path=\"foo\">NEW</file>"), answer, user("next")];
+		expect(planTurn(changed, undefined).kind).toBe("fresh");
+	});
+
+	it("resumes past a dropped transient row, sending only the new tail", () => {
+		const prior: DeveloperMessage = {
+			role: "developer",
+			content: "delegate",
+			timestamp: 0,
+			[kTransientControl]: "vibe",
+		};
+		const messages = turn();
+		const ledger = { entries: ledgerEntries([prior, ...messages]) };
+		const next = [{ ...prior, content: "delegate again" }, user("check bar")];
+		expect(planTurn([...messages, ...next], ledger)).toEqual({ kind: "resume", toolResult: undefined, input: next });
+		expect(planTurn([prior, ...messages, ...next], ledger)).toEqual({
+			kind: "resume",
+			toolResult: undefined,
+			input: next,
+		});
+	});
+
+	it("does not resume when a durable developer is inserted mid-prefix", () => {
+		const messages = turn();
+		const ledger = { entries: ledgerEntries(messages) };
+		const inserted: Message[] = [messages[0]!, developer("@notes.md"), ...messages.slice(1), user("next")];
+		expect(planTurn(inserted, ledger).kind).toBe("fresh");
+	});
+
+	it("does not resume when durable developers are reordered", () => {
+		const first = developer("D1");
+		const second = developer("D2");
+		const messages: Message[] = [user("check foo"), first, second, ...turn().slice(1)];
+		const ledger = { entries: ledgerEntries(messages) };
+		const reordered: Message[] = [user("check foo"), second, first, ...turn().slice(1), user("next")];
+		expect(planTurn(reordered, ledger).kind).toBe("fresh");
+	});
+
+	it("resumes with a developer-only tail", () => {
+		const messages = turn();
+		const ledger = { entries: ledgerEntries(messages) };
+		const tail = developer("only this");
+		expect(planTurn([...messages, tail], ledger)).toEqual({ kind: "resume", toolResult: undefined, input: [tail] });
+	});
+
+	it("does not restore when a durable developer was inserted before the checkpoint", () => {
+		const base: Message[] = [
+			user("check foo"),
+			assistantMessage([{ type: "text", text: "done" }], { stopReason: "stop" }),
+		];
+		const answer = base[1] as Extract<Message, { role: "assistant" }>;
+		answer.providerPayload = {
+			type: "antigravityCli",
+			conversationId: "original",
+			digest: transcriptDigest(base),
+			checkpoint: { steps: 1, generations: 1, executions: 1 },
+		};
+		const withDeveloper: Message[] = [base[0]!, developer("@extra.md"), answer, user("next")];
+		expect(planTurn(withDeveloper, undefined).kind).toBe("fresh");
 	});
 
 	it.each<[string, (TextContent | ImageContent)[]]>([
