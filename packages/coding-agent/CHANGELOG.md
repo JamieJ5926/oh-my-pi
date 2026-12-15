@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Background Bash job completion and cancellation notices no longer include redirected file contents. Those streams remain available through explicit `proc://` reads ([#22911](https://github.com/can1357/oh-my-pi/issues/22911)).
+
 ## [19.7.0] - 2026-12-15
 
 ### Breaking Changes
