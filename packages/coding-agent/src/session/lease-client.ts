@@ -15,7 +15,10 @@ export type LeaseRequest =
 	| { method: "release"; params: { profile: string; key: string } }
 	| { method: "updateOwner"; params: { profile: string; key: string; session: SessionOwnerInfo } }
 	| { method: "probe"; params: { profile: string; ids: readonly string[] } };
-export type LeaseReply = { id: number; result: boolean | boolean[] | null | undefined } | { id: number; error: string };
+export const LEASE_INDETERMINATE = "indeterminate" as const;
+export type LeaseReply =
+	| { id: number; result: boolean | boolean[] | null | undefined | typeof LEASE_INDETERMINATE }
+	| { id: number; error: string };
 export type LeaseWorkerInput =
 	| { type: "init"; replies: MessagePort; state: Int32Array; dir: string; tcp?: string }
 	| { type: "prewarm" }
@@ -171,14 +174,18 @@ class LeaseBridge {
 		return true;
 	}
 
-	#timeout(request: LeaseRequest): boolean | boolean[] | null | undefined {
-		if (request.method === "claim") return null;
+	#timeout(request: LeaseRequest): boolean | boolean[] | null | undefined | typeof LEASE_INDETERMINATE {
+		// A claim that timed out on the main side was posted (or queued behind a
+		// stuck posted claim) and abandoned: the daemon may have granted it.
+		// That is indeterminate, unlike a worker null reply, which means no
+		// daemon answered hello / the probe is backed off (determinate offline).
+		if (request.method === "claim") return LEASE_INDETERMINATE;
 		if (request.method === "probe") throw new Error(`Session lease ${request.method} timed out`);
 		if (request.method === "updateOwner") throw new Error("Session lease updateOwner timed out");
 		return undefined;
 	}
 
-	request(request: LeaseRequest): boolean | boolean[] | null | undefined {
+	request(request: LeaseRequest): boolean | boolean[] | null | undefined | typeof LEASE_INDETERMINATE {
 		this.assertConnected();
 		if (!this.#drainAbandoned()) {
 			// The worker is still busy with a timed-out request (e.g. stuck in the
@@ -316,7 +323,9 @@ function enrollOffline(client: LeaseBridge): void {
 				method: "claim",
 				params: { profile: lease.profile, key: lease.key, session: lease.session },
 			});
-			if (granted === null) return; // Endpoint present but still no running daemon.
+			// Null (no daemon answered / backed off) and indeterminate (a claim
+			// timed out main-side) both stay offline and retry on the next tick.
+			if (granted === null || granted === LEASE_INDETERMINATE) return;
 			if (!granted) throw new Error(`Another writer holds ${lease.key}; cannot enroll an offline session`);
 			lease.client = client;
 		} catch (error) {
@@ -375,11 +384,13 @@ export function claimLease(
 			assertProfile(profile);
 		}
 		const granted = client?.request({ method: "claim", params: { profile, key, session } });
+		// Determinate offline (null: no daemon answered hello, or probe backoff;
+		// or no client at all) may proceed with a local-only lease. Indeterminate
+		// (LEASE_INDETERMINATE: a claim was posted and abandoned main-side while
+		// the daemon may have granted it) fails an exclusive GC reservation
+		// closed; writers still fall back offline exactly as for null.
+		if (granted === LEASE_INDETERMINATE && !share) return null;
 		if (granted === false) return null;
-		// GC fail-closed: an exclusive reservation whose claim timed out (granted
-		// null with a client present) is indeterminate, not free to go local-only.
-		// No client at all (genuinely offline) is unchanged.
-		if (!share && client && granted === null) return null;
 		held = { key, profile, session, client: granted === true ? client : undefined, refs: 1, rawHolders: 0, share };
 		heldKeys.set(key, held);
 		if (!held.client && (key.startsWith("session:") || managed)) watchOffline(held, target.endpoint);
