@@ -25,7 +25,7 @@ import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-out
 import { saveImagesToTemp } from "@oh-my-pi/pi-coding-agent/utils/image-temp";
 import * as shellSnapshot from "@oh-my-pi/pi-coding-agent/utils/shell-snapshot";
 import { encodeTerminalImage } from "@oh-my-pi/pi-coding-agent/utils/terminal-graphics";
-import type { Shell, ShellRunResult } from "@oh-my-pi/pi-natives";
+import type { PtyRunResult, Shell, ShellRunResult } from "@oh-my-pi/pi-natives";
 import * as piNatives from "@oh-my-pi/pi-natives";
 import { $which, removeSyncWithRetries } from "@oh-my-pi/pi-utils";
 import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire";
@@ -116,6 +116,12 @@ function shrinkTimers(map = (ms: number) => (ms >= 1000 ? 5 : ms), advanceClock 
 	}
 	return real;
 }
+
+const ptyResult = (over: Partial<PtyRunResult> = {}): PtyRunResult => ({
+	cancelled: false,
+	timedOut: false,
+	...over,
+});
 
 const nativeResult = (over: Partial<ShellRunResult> = {}): ShellRunResult => ({
 	exitCode: undefined,
@@ -596,6 +602,62 @@ describe("executeBash", () => {
 			expect(result.timedOut).toBeUndefined();
 			expect(result.exitCode).toBe(0);
 			expect(result.output).toContain("ANSWER=y");
+		},
+	);
+
+	it.skipIf(!pty || !zshPath)(
+		"delivers keys typed during PTY startup, in order, through the production QueuingPtyWriter (#21727)",
+		async () => {
+			fs.writeFileSync(path.join(tempDir, ".zshrc"), "");
+			pinShell(zshPath!, zshEnv(tempDir));
+			// Hold the native start: spy only the native seam (as the Shell.prototype.run tests above do),
+			// never the executor's writer, so the real QueuingPtyWriter queues while start is pending.
+			const started = Promise.withResolvers<void>();
+			const releaseStart = Promise.withResolvers<void>();
+			const delivered: string[] = [];
+			let liveWriter: ((data: string) => void) | undefined;
+			vi.spyOn(piNatives.PtySession.prototype, "startArgv").mockImplementation(async (_options, _onChunk, onStart) => {
+				started.resolve();
+				await releaseStart.promise;
+				onStart?.(null, 4242);
+				return ptyResult({ exitCode: 0 });
+			});
+			vi.spyOn(piNatives.PtySession.prototype, "write").mockImplementation(data => delivered.push(data));
+			let armedWriter: ((data: string) => void) | undefined;
+			const resultPromise = run("printf queued-ok", {
+				timeout: 15000,
+				useUserShell: true,
+				pty: {
+					cols: 80,
+					rows: 24,
+					onChunk: () => {},
+					onPtyArming: write => {
+						armedWriter = write;
+					},
+					onStdin: writer => {
+						liveWriter = writer;
+					},
+				},
+			});
+			await started.promise;
+			// write is assigned in onPtyArming synchronously before the direnv await; by the time
+			// startArgv runs it is set. Keys typed now queue in the production writer, unlocked;
+			// a third chunk over the 64 KiB UTF-8-byte bound is dropped.
+			expect(armedWriter).toBeDefined();
+			armedWriter!("first-");
+			armedWriter!("second-");
+			armedWriter!("x".repeat(70 * 1024));
+			// Nothing reaches the session until the native start fires its onStart (arm).
+			expect(delivered).toEqual([]);
+			releaseStart.resolve();
+			const result = await resultPromise;
+			expect(result.exitCode).toBe(0);
+			// Queued keys flush in order at arm; the oversize chunk never queued.
+			expect(delivered).toEqual(["first-", "second-"]);
+			// The same writer function is live after arm: later keys pass straight through.
+			expect(liveWriter).toBe(armedWriter);
+			liveWriter!("live");
+			expect(delivered).toEqual(["first-", "second-", "live"]);
 		},
 	);
 
