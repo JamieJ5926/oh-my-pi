@@ -3,7 +3,13 @@ import { consumeWorkerInbox } from "@oh-my-pi/pi-utils/worker-host";
 import { DaemonRejectedError, DaemonTimeoutError, probeDaemon } from "../daemon/client";
 import { DAEMON_DIR_ENV, DAEMON_TCP_ENV, type DaemonClient, type DaemonTunnel } from "../daemon/protocol";
 import { JsonLineDecoder } from "../mcp/host/contract";
-import type { LeaseReply, LeaseRequest, LeaseWorkerEvent, LeaseWorkerInput } from "./lease-client";
+import {
+	type LeaseReply,
+	LEASE_INDETERMINATE,
+	type LeaseRequest,
+	type LeaseWorkerEvent,
+	type LeaseWorkerInput,
+} from "./lease-client";
 import { type MoveControl, SESSION_LEASES_CAPABILITY, SESSION_LEASES_KIND } from "./move-control";
 
 if (!parentPort) throw new Error("Session lease worker requires a parent port");
@@ -108,7 +114,10 @@ function ensureListener(): Promise<DaemonClient | undefined> {
 	});
 }
 
-async function call(request: LeaseRequest, id?: number): Promise<boolean | boolean[] | null | undefined> {
+async function call(
+	request: LeaseRequest,
+	id?: number,
+): Promise<boolean | boolean[] | null | undefined | typeof LEASE_INDETERMINATE> {
 	if (lost) throw new Error("Session lease daemon connection was lost");
 	// Stamp a live-preamble heartbeat so a claim can outlive its soft budget;
 	// the main side only extends while this window is still fresh.
@@ -126,14 +135,19 @@ async function call(request: LeaseRequest, id?: number): Promise<boolean | boole
 		cancelled.delete(id);
 		if (request.method === "claim" && result === true) {
 			// Granted after main gave up: reclaim it here instead of leaking it
-			// on the live connection, and report the offline null result.
+			// on the live connection. Report LEASE_INDETERMINATE, not the offline
+			// null: the daemon may have held this grant between the call and the
+			// compensating release, so GC must fail closed rather than proceed.
 			try {
 				await client.call(SESSION_LEASES_KIND, "release", request.params);
 			} catch {
 				// Best effort; a failed release surfaces on the next reply path.
 			}
-			return null;
+			return LEASE_INDETERMINATE;
 		}
+		// A cancelled claim the daemon answered false was determinately refused;
+		// keep the refusal instead of converting it to the offline null.
+		if (request.method === "claim" && result === false) return false;
 		if (request.method === "claim") return null;
 	}
 	if (request.method === "release" || request.method === "updateOwner") return undefined;
@@ -153,7 +167,9 @@ async function request(message: { id: number } & LeaseRequest): Promise<void> {
 	try {
 		let result = await call(message, message.id);
 		// Final cancel check: a cancel landing after call()'s own checks but
-		// before the reply is posted still drops a late grant.
+		// before the reply is posted still drops a late grant. As in call(), a
+		// grant held between the call and the compensating release is
+		// indeterminate (LEASE_INDETERMINATE), so GC fails closed.
 		if (message.method === "claim" && result === true && cancelled.has(message.id)) {
 			cancelled.delete(message.id);
 			try {
@@ -161,7 +177,7 @@ async function request(message: { id: number } & LeaseRequest): Promise<void> {
 			} catch {
 				// Best effort; main also releases discarded grants it sees.
 			}
-			result = null;
+			result = LEASE_INDETERMINATE;
 		}
 		reply = { id: message.id, result };
 	} catch (error) {
