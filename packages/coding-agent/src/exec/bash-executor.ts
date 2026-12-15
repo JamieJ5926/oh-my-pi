@@ -112,6 +112,11 @@ export interface BashExecutorOptions {
 	/** Run supported user shells (zsh/fish) on a headless PTY; requires `useUserShell`. */
 	pty?: BashPtyOptions;
 	/**
+	 * Caller-decided PTY use, already evaluated with {@link willUsePty}; when set,
+	 * `executeBash` uses it instead of re-evaluating. `true` requires `pty`.
+	 */
+	ptyDecision?: boolean;
+	/**
 	 * Refuse git commands that discard or move shared work (`bash.gitGuard`),
 	 * enforced by the embedded shell's `git` builtin.
 	 */
@@ -860,7 +865,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 	// startup (zle, job control, gitstatus) needs a TTY, and tools only emit
 	// color when stdout is one. bash keeps the snapshot + embedded-shell path;
 	// `cd` keeps the persistent shell so the session cwd can follow it.
-	const usePty = willUsePty(command, settings, options);
+	const usePty = options?.ptyDecision ?? willUsePty(command, settings, options);
 	const minimizer = options?.minimize === false ? undefined : buildMinimizerOptions(cfgShellMinimizer.get(settings));
 
 	// Preserve the caller's logical cwd string. The embedded shell uses this value to update `PWD` and its
@@ -952,7 +957,8 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 		};
 	}
 
-	if (usePty && ptyRequest) {
+	if (usePty) {
+		if (!options?.pty) throw new Error("PTY run requires pty options");
 		const requestedMs = options?.timeout;
 		try {
 			return await executeUserShellPty({
@@ -961,7 +967,7 @@ export async function executeBash(command: string, options?: BashExecutorOptions
 				command: preflight.command,
 				cwd: commandCwd,
 				env: buildUserShellPtyEnv(shellEnv, commandEnv),
-				pty: ptyRequest,
+				pty: options.pty,
 				timeoutMs: requestedMs === 0 ? undefined : Math.max(1_000, requestedMs ?? 300_000),
 				signal: options?.signal,
 				sink,

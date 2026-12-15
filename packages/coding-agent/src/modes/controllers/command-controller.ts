@@ -2145,6 +2145,7 @@ export class CommandController {
 				excludeFromContext,
 				onRecorded: message => presentation.record(message),
 				useUserShell: true,
+				ptyDecision: usePty,
 				// User-shell zsh/fish `!` commands run on a headless PTY; raw
 				// bytes render through the run's vterm replay (color-safe).
 				// `usePty` was decided by the same predicate the executor uses, so

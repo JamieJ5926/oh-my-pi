@@ -41,6 +41,8 @@ export interface BashExecuteOptions {
 	excludeFromContext?: boolean;
 	useUserShell?: boolean;
 	pty?: BashPtyOptions;
+	/** Caller-decided PTY use, threaded through to the executor unchanged. */
+	ptyDecision?: boolean;
 	/** Receives the `bashExecution` message the run is recorded as, once it is persisted or queued for a mid-turn flush. */
 	onRecorded?: (message: BashExecutionMessage) => void;
 }
@@ -147,6 +149,7 @@ export class BashRunner {
 					},
 					useUserShell: options?.useUserShell,
 					pty: options?.pty,
+					ptyDecision: options?.ptyDecision,
 				});
 			} finally {
 				this.#abortControllers.delete(abortController);
