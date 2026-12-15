@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from pathlib import Path
 
+import httpx
+
+from robomp.config import Settings
 from robomp.db import Database
 from robomp.github_client import IssueIndexEntry, IssueInfo
 from robomp.issue_index import IssueIndexSync, duplicate_candidates, ingest_webhook_payload, parse_search_query
+from robomp.server import create_app
+from tests.paused_pool import PausedPoolFactory
 
 
 def _entry(number: int, **overrides) -> IssueIndexEntry:
@@ -220,3 +227,78 @@ async def test_sync_repo_backfills_pages_and_sets_watermark(db: Database, tmp_pa
     backend.pages = {1: []}
     await sync.sync_repo("octo/widget")
     assert backend.calls and backend.calls[0][0] is not None
+
+
+class _LargeFakeBackend:
+    """30 full pages x100 entries with 50KB bodies; returns instantly.
+
+    No sleep/await point that yields: pre-fix `sync_repo` runs its SQLite
+    upserts inline on the event loop, so nothing else scheduled on the loop
+    (including `/healthz`) can run until the whole sync finishes.
+    """
+
+    def __init__(self, pages: dict[int, list[IssueIndexEntry]]) -> None:
+        self.pages = pages
+        self.calls: list[tuple[str | None, int]] = []
+
+    async def list_issue_index_entries(
+        self, repo: str, *, since: str | None = None, page: int = 1, per_page: int = 100
+    ) -> list[IssueIndexEntry]:
+        self.calls.append((since, page))
+        return self.pages.get(page, [])
+
+
+async def test_healthz_answers_promptly_during_issue_index_sync(db: Database, settings: Settings) -> None:
+    """`/healthz` must stay responsive while a sync runs on the same loop.
+
+    The sync is constructed directly (not via the app's lifespan, which
+    starts its own disabled sync) against the `db` fixture, while the probe
+    goes through the real FastAPI app on this same event loop via
+    ASGITransport inside the app's lifespan context.
+    """
+    body = "x" * (50 * 1024)
+    pages = {
+        page: [_entry((page - 1) * 100 + n, body=body, updated_at="2026-07-01T00:00:00Z") for n in range(1, 101)]
+        for page in range(1, 31)
+    }
+    sync = IssueIndexSync(settings=_SyncSettings(), db=db, github=_LargeFakeBackend(pages))  # type: ignore[arg-type]
+    app = create_app(settings, pool_factory=PausedPoolFactory())
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            # The probe is its own task, queued after the sync task: an inline
+            # `await client.get(...)` here would run `/healthz` to completion
+            # without ever yielding, so the sync task would not even start.
+            # Queue order runs the sync first step first; pre-fix that step is
+            # one synchronous burst (the fake backend never suspends), so the
+            # probe cannot complete until the burst ends. Post-fix each upsert
+            # awaits `asyncio.to_thread`, yielding to the probe.
+            probe_result: dict[str, object] = {}
+
+            async def _probe() -> None:
+                response = await client.get("/healthz")
+                probe_result["status"] = response.status_code
+                probe_result["completed_at"] = time.monotonic()
+                probe_result["sync_done_at_probe"] = sync_task.done()
+
+            sync_task = asyncio.create_task(sync.sync_repo("octo/widget"))
+            started = time.monotonic()
+            probe_task = asyncio.create_task(_probe())
+            try:
+                await asyncio.wait_for(probe_task, timeout=10.0)
+                elapsed = float(probe_result["completed_at"]) - started  # type: ignore[arg-type]
+                assert probe_result["status"] == 200
+                assert elapsed < 0.5 and not probe_result["sync_done_at_probe"], (
+                    f"/healthz stalled behind issue-index sync: elapsed={elapsed:.3f}s "
+                    f"sync_done_at_probe={probe_result['sync_done_at_probe']} "
+                    f"(expected answer in <0.5s with sync still running)"
+                )
+            finally:
+                # Let the sync finish even when the probe assertion fails, so
+                # fixture teardown never closes the db under a running task.
+                if not sync_task.done():
+                    await sync_task
+    assert sync_task.result() == 3000
+    # Exhausted sync sets the watermark to the tick start time (issue_index.py
+    # `sync_repo`), once every page has been ingested.
+    assert db.issue_index_watermark("octo/widget") is not None
