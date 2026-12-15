@@ -743,7 +743,10 @@ function resolveUserShellConfig(settings: Settings, baseConfig: ShellConfig): Sh
 export function willUsePty(
 	command: string,
 	settings: Settings,
-	options?: Pick<BashExecutorOptions, "pty" | "useUserShell">,
+	// Only pty presence is checked, so callers may pass just the viewport
+	// ({ cols, rows }) a controller knows before the run starts, without
+	// the raw-output callbacks a full {@link BashPtyOptions} requires.
+	options?: Pick<BashExecutorOptions, "useUserShell"> & { pty?: Pick<BashPtyOptions, "cols" | "rows"> },
 ): boolean {
 	if (options?.pty === undefined || options.useUserShell !== true) return false;
 	if ($env.PI_NO_PTY === "1" || isPersistentShellCdCommand(command)) return false;
