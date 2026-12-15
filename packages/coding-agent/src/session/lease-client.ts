@@ -15,9 +15,7 @@ export type LeaseRequest =
 	| { method: "release"; params: { profile: string; key: string } }
 	| { method: "updateOwner"; params: { profile: string; key: string; session: SessionOwnerInfo } }
 	| { method: "probe"; params: { profile: string; ids: readonly string[] } };
-export type LeaseReply =
-	| { id: number; result: boolean | boolean[] | null | undefined }
-	| { id: number; error: string };
+export type LeaseReply = { id: number; result: boolean | boolean[] | null | undefined } | { id: number; error: string };
 export type LeaseWorkerInput =
 	| { type: "init"; replies: MessagePort; state: Int32Array; dir: string; tcp?: string }
 	| { type: "prewarm" }
@@ -25,6 +23,17 @@ export type LeaseWorkerInput =
 	| { type: "cancel"; id: number }
 	| { type: "ack"; id: string; error?: string };
 export type LeaseWorkerEvent = { type: "control"; id: string; control: MoveControl } | { type: "lost"; error: string };
+
+// Release gets 3s because it is the only thing dropping a daemon ref: a fast
+// timeout returns undefined while the reply is abandoned and discarded, leaking
+// the ref on the live connection. updateOwner gets 1s because owner info is an
+// informational snapshot for the move coordinator and a later update supersedes it.
+const SOFT_BUDGET_MS: Record<LeaseRequest["method"], number> = {
+	claim: 3_000,
+	release: 3_000,
+	probe: 1_000,
+	updateOwner: 1_000,
+};
 
 // Storage is synchronous. Only this worker runs the asynchronous daemon client; its
 // dedicated reply port and futex do not pump user code inside a storage mutation.
@@ -39,6 +48,13 @@ class LeaseBridge {
 	// while the worker is still busy. Their late replies are discarded by id
 	// before any new awaited request is posted, so replies never shift.
 	readonly #abandoned = new Set<number>();
+	// Full claim requests behind timed-out ids, so a late grant (result true)
+	// can be released from main even when the worker's cancel raced the reply
+	// and its own release never fired.
+	readonly #abandonedClaims = new Map<number, LeaseRequest>();
+	// Fire-and-forget releases posted for discarded grants; their replies are
+	// discarded by id and must not block draining.
+	readonly #orphanReplies = new Set<number>();
 
 	constructor(
 		readonly endpoint: string,
@@ -108,12 +124,39 @@ class LeaseBridge {
 		if (this.lost) throw new Error("Session lease daemon connection was lost");
 	}
 
+	/** Release a grant main discarded: the worker may have missed the cancel. */
+	#releaseDiscardedGrant(params: { profile: string; key: string }): void {
+		if (this.#closed || this.lost) return;
+		const rid = ++this.#nextId;
+		this.#orphanReplies.add(rid);
+		this.#worker.postMessage({
+			type: "request",
+			id: rid,
+			method: "release",
+			params,
+		} satisfies LeaseWorkerInput);
+	}
+
+	/** Handle one discarded reply: release a late claim grant, drop orphan replies. Returns true if consumed below. */
+	#discardReply(reply: LeaseReply): boolean {
+		if (this.#orphanReplies.delete(reply.id)) return true;
+		if (this.#abandoned.delete(reply.id)) {
+			const claim = this.#abandonedClaims.get(reply.id);
+			this.#abandonedClaims.delete(reply.id);
+			if (claim && "result" in reply && reply.result === true && claim.method === "claim") {
+				this.#releaseDiscardedGrant(claim.params);
+			}
+			return true;
+		}
+		return false;
+	}
+
 	/** Next queued reply for `id`, discarding stale replies from timed-out requests. */
 	#takeReply(id: number): LeaseReply | undefined {
 		for (;;) {
 			const reply: LeaseReply | undefined = receiveMessageOnPort(this.#replies)?.message;
 			if (!reply) return undefined;
-			if (this.#abandoned.delete(reply.id)) continue;
+			if (this.#discardReply(reply)) continue;
 			if (reply.id === id) return reply;
 		}
 	}
@@ -123,7 +166,7 @@ class LeaseBridge {
 		while (this.#abandoned.size) {
 			const reply: LeaseReply | undefined = receiveMessageOnPort(this.#replies)?.message;
 			if (!reply) return false;
-			this.#abandoned.delete(reply.id);
+			this.#discardReply(reply);
 		}
 		return true;
 	}
@@ -131,6 +174,7 @@ class LeaseBridge {
 	#timeout(request: LeaseRequest): boolean | boolean[] | null | undefined {
 		if (request.method === "claim") return null;
 		if (request.method === "probe") throw new Error(`Session lease ${request.method} timed out`);
+		if (request.method === "updateOwner") throw new Error("Session lease updateOwner timed out");
 		return undefined;
 	}
 
@@ -145,8 +189,11 @@ class LeaseBridge {
 			// the stale owner) on this live connection forever. Post it behind
 			// the stuck request, mark its id abandoned, and return at once --
 			// the synchronous contract (no wait in the stuck window) holds and
-			// its late reply is discarded by id.
-			if (request.method === "release" || request.method === "updateOwner") {
+			// its late reply is discarded by id. updateOwner is the exception: it is
+			// not queued behind the stuck request, so #timeout throws for it without
+			// posting, preserving the caller's barrier (held.session is only
+			// overwritten after the request returns).
+			if (request.method === "release") {
 				const id = ++this.#nextId;
 				this.#abandoned.add(id);
 				this.#worker.postMessage({ type: "request", id, ...request } satisfies LeaseWorkerInput);
@@ -156,8 +203,7 @@ class LeaseBridge {
 		const id = ++this.#nextId;
 		Atomics.store(this.#state, 2, 0);
 		this.#worker.postMessage({ type: "request", id, ...request } satisfies LeaseWorkerInput);
-		const softMs =
-			request.method === "claim" ? 3_000 : request.method === "probe" ? 1_000 : request.method === "release" ? 3_000 : 1_000;
+		const softMs = SOFT_BUDGET_MS[request.method];
 		const start = Date.now();
 		const hardDeadline = start + 30_000;
 		let deadline = start + softMs;
@@ -170,6 +216,7 @@ class LeaseBridge {
 				return reply.result;
 			}
 			if (this.lost) throw new Error("Session lease daemon connection was lost");
+			const seen = Atomics.load(this.#state, 0);
 			const now = Date.now();
 			const live = Atomics.load(this.#state, 2);
 			if (live > 0 && live !== heartbeat) {
@@ -180,7 +227,11 @@ class LeaseBridge {
 				// Only a claim may ride a live worker preamble/handoff past its soft
 				// budget, and only while the heartbeat the worker stamped is fresh.
 				if (request.method === "claim" && heartbeat > 0 && now < hardDeadline) {
-					const freshUntil = heartbeatSeenAt + heartbeat;
+					// The worker encodes progress >= 5_000_000 as a monotonic sequence
+					// (fresh for 5s after last seen); smaller values are a legacy
+					// wait-ms window used directly.
+					const windowMs = heartbeat >= 5_000_000 ? 5_000 : heartbeat;
+					const freshUntil = heartbeatSeenAt + windowMs;
 					if (now < freshUntil) {
 						deadline = Math.min(hardDeadline, freshUntil);
 						continue;
@@ -188,9 +239,10 @@ class LeaseBridge {
 				}
 				break;
 			}
-			Atomics.wait(this.#state, 0, Atomics.load(this.#state, 0), Math.min(500, deadline - now));
+			Atomics.wait(this.#state, 0, seen, Math.min(500, deadline - now));
 		}
 		this.#abandoned.add(id);
+		if (request.method === "claim") this.#abandonedClaims.set(id, request);
 		if (request.method === "claim") {
 			// Let the worker release a claim it grants after we gave up, instead of
 			// leaking it on the live connection. The bridge stays open: closing it
@@ -324,6 +376,10 @@ export function claimLease(
 		}
 		const granted = client?.request({ method: "claim", params: { profile, key, session } });
 		if (granted === false) return null;
+		// GC fail-closed: an exclusive reservation whose claim timed out (granted
+		// null with a client present) is indeterminate, not free to go local-only.
+		// No client at all (genuinely offline) is unchanged.
+		if (!share && client && granted === null) return null;
 		held = { key, profile, session, client: granted === true ? client : undefined, refs: 1, rawHolders: 0, share };
 		heldKeys.set(key, held);
 		if (!held.client && (key.startsWith("session:") || managed)) watchOffline(held, target.endpoint);
@@ -399,6 +455,7 @@ export function probeSessionLeases(ids: readonly string[], profile = getSessions
 			if (client && offline.size) enrollOffline(client);
 			const result = client?.request({ method: "probe", params: { profile, ids } });
 			if (Array.isArray(result)) remote = result;
+			else if (client) failed = true;
 		} catch {
 			failed = true;
 		}

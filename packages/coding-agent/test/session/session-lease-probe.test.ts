@@ -166,10 +166,10 @@ describe("session lease bridge", () => {
 				sockets.delete(socket);
 			});
 		});
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(0, "127.0.0.1", resolve);
-		});
+		const listening = Promise.withResolvers<void>();
+		server.once("error", listening.reject);
+		server.listen(0, "127.0.0.1", listening.resolve);
+		await listening.promise;
 		const address = server.address();
 		if (typeof address !== "object" || address === null) throw new Error("Silent listener has no port");
 		process.env[DAEMON_TCP_ENV] = `127.0.0.1:${address.port}`;
@@ -199,7 +199,9 @@ describe("session lease bridge", () => {
 		} finally {
 			delete process.env[DAEMON_TCP_ENV];
 			for (const socket of sockets) socket.destroy();
-			await new Promise<void>(resolve => server.close(() => resolve()));
+			const closing = Promise.withResolvers<void>();
+			server.close(() => closing.resolve());
+			await closing.promise;
 		}
 	}, 30_000);
 
