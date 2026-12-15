@@ -152,6 +152,9 @@ describe("session lease bridge", () => {
 
 	it("keeps a silent endpoint offline without tearing down and recreating the lease bridge", async () => {
 		await using _daemon = await IsolatedDaemon.create();
+		// Writer claims go offline on indeterminate; bridge survival is what is under test.
+		using dir = TempDir.createSync("omp-lease-silent-");
+		const storage = new FileSessionStorage();
 		// A listener that accepts and never replies: the hello is never answered,
 		// so every probe dial pays the full hello timeout before the client gives up.
 		let connections = 0;
@@ -174,7 +177,7 @@ describe("session lease bridge", () => {
 		if (typeof address !== "object" || address === null) throw new Error("Silent listener has no port");
 		process.env[DAEMON_TCP_ENV] = `127.0.0.1:${address.port}`;
 		try {
-			const first = tryAcquireSessionLease(Bun.randomUUIDv7());
+			const first = storage.claimSession(Bun.randomUUIDv7(), dir.join("draft.jsonl"), { draftCwd: dir.path() });
 			expect(first).not.toBeNull();
 			// The first claim returns offline at its soft budget while the worker's
 			// probe is still outstanding; wait for the hello timeout to destroy that
@@ -184,18 +187,18 @@ describe("session lease bridge", () => {
 			// now. A torn-down bridge would be recreated by the next claim and dial
 			// again at once; a surviving bridge stays backed off and does not dial.
 			const afterFirst = connections;
-			const second = tryAcquireSessionLease(Bun.randomUUIDv7());
+			const second = storage.claimSession(Bun.randomUUIDv7(), dir.join("draft.jsonl"), { draftCwd: dir.path() });
 			expect(second).not.toBeNull();
-			const third = tryAcquireSessionLease(Bun.randomUUIDv7());
+			const third = storage.claimSession(Bun.randomUUIDv7(), dir.join("draft.jsonl"), { draftCwd: dir.path() });
 			expect(third).not.toBeNull();
 			// Settle inside the backoff window: long enough for a recreated
 			// bridge's prewarm dial to land, short enough that no legitimate
 			// re-probe can have fired yet.
 			await Bun.sleep(400);
 			expect(connections).toBe(afterFirst);
-			third!.release();
-			second!.release();
-			first!.release();
+			third!();
+			second!();
+			first!();
 		} finally {
 			delete process.env[DAEMON_TCP_ENV];
 			for (const socket of sockets) socket.destroy();
