@@ -183,7 +183,11 @@ async function request(message: { id: number } & LeaseRequest): Promise<void> {
 		}
 		reply = { id: message.id, result };
 	} catch (error) {
-		reply = { id: message.id, error: error instanceof Error ? error.message : String(error) };
+		reply = {
+			id: message.id,
+			error: error instanceof Error ? error.message : String(error),
+			...(error instanceof DaemonRejectedError ? { rejected: true } : {}),
+		};
 		// A refused claim/probe grants nothing; a transport failure can leave
 		// an unanswered claim live until the connection is closed.
 		if (!(error instanceof DaemonRejectedError) || message.method === "release") disconnect(error);

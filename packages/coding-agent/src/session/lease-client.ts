@@ -18,7 +18,14 @@ export type LeaseRequest =
 export const LEASE_INDETERMINATE = "indeterminate" as const;
 export type LeaseReply =
 	| { id: number; result: boolean | boolean[] | null | undefined | typeof LEASE_INDETERMINATE }
-	| { id: number; error: string };
+	| { id: number; error: string; rejected?: boolean };
+
+/**
+ * The daemon explicitly refused a request (no state changed daemon-side), as
+ * opposed to a timeout/lost-connection failure where the request may still
+ * have been applied. Only indeterminate failures fence a lease profile.
+ */
+export class LeaseRejectedError extends Error {}
 export type LeaseWorkerInput =
 	| { type: "init"; replies: MessagePort; state: Int32Array; dir: string; tcp?: string }
 	| { type: "prewarm" }
@@ -140,14 +147,32 @@ class LeaseBridge {
 		} satisfies LeaseWorkerInput);
 	}
 
-	/** Handle one discarded reply: release a late claim grant, drop orphan replies. Returns true if consumed below. */
+	/** Handle one discarded reply: release a late claim grant, fence a late refusal, drop orphan replies. Returns true if consumed below. */
 	#discardReply(reply: LeaseReply): boolean {
 		if (this.#orphanReplies.delete(reply.id)) return true;
 		if (this.#abandoned.delete(reply.id)) {
 			const claim = this.#abandonedClaims.get(reply.id);
 			this.#abandonedClaims.delete(reply.id);
-			if (claim && "result" in reply && reply.result === true && claim.method === "claim") {
-				this.#releaseDiscardedGrant(claim.params);
+			if (claim && "result" in reply && claim.method === "claim") {
+				if (reply.result === true) {
+					this.#releaseDiscardedGrant(claim.params);
+				} else if (reply.result === false) {
+					// A definitive late refusal for a writer that fell back to an
+					// offline lease: fence that lease exactly as enrollOffline
+					// fences a live refusal, instead of discarding the denial and
+					// letting the offline writer keep writing a session another
+					// process owns. Never re-enter the bridge from here: this runs
+					// mid-drain inside another request.
+					const held = heldKeys.get(claim.params.key);
+					if (held && held.profile === claim.params.profile && !held.client && offline.has(held)) {
+						failEnrollment(
+							held,
+							new Error(`Another writer holds ${claim.params.key}; cannot enroll an offline session`),
+						);
+						offline.delete(held);
+						stopEmptyRetry();
+					}
+				}
 			}
 			return true;
 		}
@@ -223,7 +248,7 @@ class LeaseBridge {
 			const seen = Atomics.load(this.#state, 0);
 			const reply = this.#takeReply(id);
 			if (reply) {
-				if ("error" in reply) throw new Error(reply.error);
+				if ("error" in reply) throw reply.rejected ? new LeaseRejectedError(reply.error) : new Error(reply.error);
 				return reply.result;
 			}
 			if (this.lost) throw new Error("Session lease daemon connection was lost");
@@ -447,8 +472,11 @@ export function updateSessionOwner(profile: string, session: SessionOwnerInfo): 
 		// failEnrollment mechanism so assertHeld() fails instead of writing
 		// against owner info this realm no longer matches. The not-posted timeout
 		// path in request() never reaches the daemon; fencing there too is the
-		// conservative choice and matches the caller's aborted change.
-		if (held.client) failEnrollment(held, error);
+		// conservative choice and matches the caller's aborted change. An
+		// explicit daemon refusal (LeaseRejectedError) changed nothing
+		// daemon-side, so it aborts the location change without permanently
+		// fencing the profile.
+		if (held.client && !(error instanceof LeaseRejectedError)) failEnrollment(held, error);
 		throw error;
 	}
 	held.session = session;
