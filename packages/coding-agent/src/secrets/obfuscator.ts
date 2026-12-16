@@ -1124,9 +1124,12 @@ export class SecretObfuscator {
 			text,
 			this.#currentRegexSecretValues,
 		);
-		({ text: result, origin } = this.#stripUnsafeFriendlyPrefixes(result, origin));
-
-		// 2. Process obfuscate-mode plain secrets
+		// 2. Process obfuscate-mode plain secrets BEFORE stripping friendly
+		// prefixes: a configured secret containing a placeholder-shaped span
+		// (e.g. `hunter2$$OLDTOKEN_ABCD:L$$`) is detected as spelling its own
+		// span's label, so stripping first would mangle the bytes and the
+		// literal could never match, leaking the secret. Redact it whole first;
+		// stripping then only sees placeholders that are not part of a literal.
 		for (const [secret, placeholder] of this.#plainEntries) {
 			({ text: result, origin } = this.#replaceOutsidePlaceholdersTracked(
 				result,
@@ -1136,6 +1139,7 @@ export class SecretObfuscator {
 				"F",
 			));
 		}
+		({ text: result, origin } = this.#stripUnsafeFriendlyPrefixes(result, origin));
 
 		// 3. Process regex entries — discover new matches
 		for (const entry of this.#regexEntries) {
@@ -1365,10 +1369,34 @@ export class SecretObfuscator {
 				// Owner-spelled proper parts are allowed (see above); any other
 				// secret's part — or any part when there is no owner — refuses.
 				if (value === ownerSecret) continue;
-				if (value.length >= prefix.length && this.#normalizedSecret(value).includes(prefix)) return true;
+				// A placeholder-shaped span inside a scan value spells its own
+				// friendly label: that label is placeholder syntax, not secret
+				// material, so only the bytes outside such spans count. Without
+				// this, a historical alias re-scanned as a regex value
+				// (`api_key=$$OLDTOKEN_<suffix>$$`) false-positives on its own
+				// label and breaks renamed-alias restore.
+				if (value.length >= prefix.length && this.#normalizedSecretOutsidePlaceholders(value).includes(prefix))
+					return true;
 			}
 		}
 		return false;
+	}
+
+	/** {@link #normalizedSecret} of `value` with every placeholder-shaped span excised. */
+	#normalizedSecretOutsidePlaceholders(value: string): string {
+		PLACEHOLDER_RE.lastIndex = 0;
+		let outside = "";
+		let cursor = 0;
+		for (;;) {
+			const match = PLACEHOLDER_RE.exec(value);
+			if (match === null) break;
+			outside += value.slice(cursor, match.index);
+			cursor = match.index + match[0].length;
+		}
+		PLACEHOLDER_RE.lastIndex = 0;
+		if (cursor === 0) return this.#normalizedSecret(value);
+		outside += value.slice(cursor);
+		return sanitizeForCollisionCheck(outside);
 	}
 
 	#deobfuscate(text: string): string {
