@@ -182,24 +182,25 @@ export function passwdEntryExistsFromGetpwuidR(
 }
 
 export function darwinPasswdEntryExists(uid: number): boolean {
-	let lib: ReturnType<typeof dlopen> | undefined;
 	try {
-		lib = dlopen("libSystem.B.dylib", {
+		const lib = dlopen("libSystem.B.dylib", {
 			getpwuid_r: { args: [FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
 		});
-		// `passwd` is 72 bytes on darwin; 128 leaves slack. `result` receives the populated struct's
-		// address, or null when the uid has no entry.
-		return passwdEntryExistsFromGetpwuidR(bufSize => {
-			const pwd = new ArrayBuffer(128);
-			const buf = new ArrayBuffer(bufSize);
-			const result = new ArrayBuffer(8);
-			const rc = lib!.symbols.getpwuid_r(uid, ptr(pwd), ptr(buf), bufSize, ptr(result));
-			return { rc, resultNonNull: new BigInt64Array(result)[0] !== 0n };
-		});
+		try {
+			// `passwd` is 72 bytes on darwin; 128 leaves slack. `result` receives the populated struct's
+			// address, or null when the uid has no entry.
+			return passwdEntryExistsFromGetpwuidR(bufSize => {
+				const pwd = new ArrayBuffer(128);
+				const buf = new ArrayBuffer(bufSize);
+				const result = new ArrayBuffer(8);
+				const rc = lib.symbols.getpwuid_r(uid, ptr(pwd), ptr(buf), bufSize, ptr(result));
+				return { rc, resultNonNull: new BigInt64Array(result)[0] !== 0n };
+			});
+		} finally {
+			lib.close();
+		}
 	} catch {
 		return true;
-	} finally {
-		lib?.close();
 	}
 }
 
