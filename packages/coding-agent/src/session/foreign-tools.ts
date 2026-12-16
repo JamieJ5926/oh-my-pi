@@ -645,7 +645,9 @@ function codexPatchDetails(changes: unknown): EditToolDetails | undefined {
 	let oversizedFirst: EditToolPerFileResult | undefined;
 	for (const file in changes) {
 		const raw = changes[file];
-		if (budgetFull) {
+		// At the card cap the preview is never built (its cost scales with its own size, which the cap exists to bound).
+		if (budgetFull || files.length >= MAX_CHANGE_CARDS) {
+			budgetFull = true;
 			omitted += codexPatchOmitted(raw);
 			continue;
 		}
@@ -655,7 +657,7 @@ function codexPatchDetails(changes: unknown): EditToolDetails | undefined {
 		// Skip encoding work if even the UTF-16 length exceeds the remaining UTF-8 budget.
 		const diffBytes =
 			entry.diff.length <= MAX_CHANGE_TEXT_BYTES - bytes - separator ? Buffer.byteLength(entry.diff) : -1;
-		if (files.length >= MAX_CHANGE_CARDS || diffBytes < 0 || bytes + separator + diffBytes > MAX_CHANGE_TEXT_BYTES) {
+		if (diffBytes < 0 || bytes + separator + diffBytes > MAX_CHANGE_TEXT_BYTES) {
 			budgetFull = true;
 			omitted += entry.move ? 2 : 1;
 			oversizedFirst ??= entry;
@@ -820,22 +822,20 @@ function codexScriptActivity(items: unknown): {
 			case "FileChange": {
 				if (!isRecord(item.changes)) break;
 				for (const filePath in item.changes) {
-					if (budgetFull) {
+					// At the card cap the preview is never built, as in codexPatchDetails.
+					if (budgetFull || changes.length >= MAX_CHANGE_CARDS) {
+						budgetFull = true;
 						omittedChanges += codexPatchOmitted(item.changes[filePath]);
 						continue;
 					}
 					const file = codexPatchFile(filePath, item.changes[filePath]);
 					if (!file) continue;
-					// Mirror boundLoadedFileChanges: at the card cap, or a diff whose UTF-8 bytes (checked
-					// against the UTF-16 length first, -1 when even that exceeds the budget) would pass the
-					// byte cap, the preview stops here.
+					// Mirror boundLoadedFileChanges: a diff whose UTF-8 bytes (checked against the UTF-16
+					// length first, -1 when even that exceeds the budget) would pass the byte cap stops here;
+					// the card cap already stopped the loop above without building this preview.
 					const diffBytes =
 						file.diff.length <= MAX_CHANGE_TEXT_BYTES - changeBytes ? Buffer.byteLength(file.diff) : -1;
-					if (
-						changes.length >= MAX_CHANGE_CARDS ||
-						diffBytes < 0 ||
-						changeBytes + diffBytes > MAX_CHANGE_TEXT_BYTES
-					) {
+					if (diffBytes < 0 || changeBytes + diffBytes > MAX_CHANGE_TEXT_BYTES) {
 						budgetFull = true;
 						omittedChanges += file.move ? 2 : 1;
 						continue;
