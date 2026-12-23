@@ -331,7 +331,7 @@ interface ReadLineWindow {
 	stoppedByByteLimit: boolean;
 	/** First source line that could not fit in the remaining byte budget. */
 	byteLimitLine?: { index: number; byteLength: number };
-	firstLinePreview?: { text: string; bytes: number };
+	firstLinePreview?: LinePreview;
 	firstLineByteLength?: number;
 	/**
 	 * Rows that are only the head of a column-capped line, not the whole source line: index into
@@ -372,6 +372,24 @@ function rawLineByteBudget(settings: Settings, unspilled: boolean | undefined): 
 	return unspilled ? DEFAULT_MAX_BYTES : Math.min(DEFAULT_MAX_BYTES, resolveArtifactSpillThreshold(settings));
 }
 
+/** The head of an oversized line; `wholeBytes` of its `bytes` end on a character boundary. */
+interface LinePreview {
+	text: string;
+	bytes: number;
+	wholeBytes: number;
+}
+
+/** `length`, less a UTF-8 character that the byte cut at `start + length` left incomplete. */
+function wholeUtf8Bytes(buf: Uint8Array, start: number, length: number): number {
+	for (let back = 1; back <= Math.min(3, length); back++) {
+		const byte = buf[start + length - back];
+		if ((byte & 0xc0) === 0x80) continue;
+		const size = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+		return size > back ? length - back : length;
+	}
+	return length;
+}
+
 /**
  * No selector addresses bytes inside a line, so past the read budget the rest is paged with a shell command (only
  * printed, never run). Pages stay under the bash tool's spill threshold and column cap. One line: notice matchers
@@ -386,7 +404,9 @@ function formatLongLineRecovery(
 	const page = Math.min(40_000, Math.floor(resolveArtifactSpillThreshold(settings) * 0.75));
 	const maxColumns = Math.floor(resolveOutputMaxColumns(settings));
 	const width = maxColumns > 0 ? Math.min(500, maxColumns) : 500;
-	return `To read the rest of line ${lineNumber}, run \`sed -n '${lineNumber}p' ${quotePosixArgument(absolutePath)} | tail -c +${shownBytes + 1} | head -c ${page} | fold -b -w ${width}\`, then add ${page} to the \`tail -c +\` number and repeat until the output is empty`;
+	// Pages are whole `fold` rows: a byte count would cut inside a multibyte character, as `fold` does in a C locale.
+	const rows = Math.max(1, Math.floor(page / width));
+	return `To read the rest of line ${lineNumber}, run \`sed -n '${lineNumber}p' ${quotePosixArgument(absolutePath)} | tail -c +${shownBytes + 1} | LC_ALL=C.UTF-8 fold -b -w ${width} | tail -n +1 | head -n ${rows}\`, then add ${rows} to the \`tail -n +\` number and repeat until the output is empty`;
 }
 
 /**
@@ -546,7 +566,11 @@ function collectLineWindowFromBuffer(
 		if (window.lines.length === 0 && window.firstLinePreview === undefined && lineByteLength > 0) {
 			const previewEnd = Math.min(lineEnd, lineStart + maxBytes);
 			const { text, bytes: previewBytes } = truncateHeadBytes(bytes.subarray(lineStart, previewEnd), maxBytes);
-			window.firstLinePreview = { text, bytes: previewBytes };
+			window.firstLinePreview = {
+				text,
+				bytes: previewBytes,
+				wholeBytes: wholeUtf8Bytes(bytes, lineStart, previewBytes),
+			};
 		}
 
 		if (!doneCollecting) {
@@ -843,10 +867,11 @@ async function streamLinesFromFile(
 		finalizeLine();
 	}
 
-	let firstLinePreview: { text: string; bytes: number } | undefined;
+	let firstLinePreview: LinePreview | undefined;
 	if (firstLinePreviewBytes > 0) {
-		const { text, bytes } = truncateHeadBytes(Buffer.concat(firstLinePreviewChunks, firstLinePreviewBytes), maxBytes);
-		firstLinePreview = { text, bytes };
+		const head = Buffer.concat(firstLinePreviewChunks, firstLinePreviewBytes);
+		const { text, bytes } = truncateHeadBytes(head, maxBytes);
+		firstLinePreview = { text, bytes, wholeBytes: wholeUtf8Bytes(head, 0, bytes) };
 	}
 
 	return {
@@ -3611,7 +3636,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 
 					if (firstLineExceedsLimit) {
 						const firstLineBytes = firstLineByteLength ?? 0;
-						const snippet = firstLinePreview ?? { text: "", bytes: 0 };
+						const snippet = firstLinePreview ?? { text: "", bytes: 0, wholeBytes: 0 };
 
 						if (shouldAddHashLines) {
 							outputText = `[Line ${startLineDisplay} is ${formatBytes(
@@ -3631,7 +3656,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 							this.session.settings,
 							absolutePath,
 							startLineDisplay,
-							shouldAddHashLines ? 0 : snippet.bytes,
+							shouldAddHashLines ? 0 : snippet.wholeBytes,
 						);
 						if (truncation) {
 							details = { truncation: toReadTruncationStats(truncation) };

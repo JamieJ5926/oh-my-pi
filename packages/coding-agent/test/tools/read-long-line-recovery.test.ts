@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { executeBash } from "@oh-my-pi/pi-coding-agent/exec/bash-executor";
 import { wrapToolWithMetaNotice } from "@oh-my-pi/pi-coding-agent/tools/output-meta";
 import { ReadTool } from "@oh-my-pi/pi-coding-agent/tools/read";
 import { DEFAULT_MAX_BYTES } from "@oh-my-pi/pi-coding-agent/tools/streaming-output";
-import { $ } from "bun";
 
 import { resultText, toolSession } from "../helpers/Ucodingagen5";
 
@@ -37,12 +37,14 @@ describe("read tool recovery for a line longer than the read cap (#23569)", () =
 	async function pageRest(output: string): Promise<string> {
 		const command = RECOVERY.exec(output)?.[1];
 		if (!command) throw new Error(`no recovery command in: ${output.slice(-600)}`);
-		const step = Number(/add (\d+) to/.exec(output)?.[1]);
-		let offset = Number(/tail -c \+(\d+)/.exec(command)?.[1]);
+		const [, step, unit] = /add (\d+) to the `tail -([cn]) \+`/.exec(output) ?? [];
+		const cursor = new RegExp(`tail -${unit} \\+(\\d+)`);
+		let offset = Number(cursor.exec(command)?.[1]);
 		let rest = "";
-		for (let page = 0; page < 20; page++, offset += step) {
-			const paged = command.replace(/tail -c \+\d+/, `tail -c +${offset}`);
-			const text = (await $`bash -c ${paged}`.cwd(testDir).text()).replaceAll("\n", "");
+		for (let page = 0; page < 20; page++, offset += Number(step)) {
+			const paged = command.replace(cursor, `tail -${unit} +${offset}`);
+			// The shell the model runs it in, with its builtin `fold`.
+			const text = (await executeBash(paged, { cwd: testDir })).output.replaceAll("\n", "");
 			if (!text) return rest;
 			expect(Buffer.byteLength(text)).toBeLessThan(DEFAULT_MAX_BYTES);
 			rest += text;
@@ -65,6 +67,18 @@ describe("read tool recovery for a line longer than the read cap (#23569)", () =
 		const head = shownHead(raw);
 		expect(head).toBe(LONG_LINE.slice(0, DEFAULT_MAX_BYTES));
 		expect(head + (await pageRest(raw))).toBe(LONG_LINE);
+	});
+
+	it("loses no character of a multibyte line, at the preview cut or between pages", async () => {
+		const line = `a${Array.from({ length: 12_000 }, (_, index) => `${String(index).padStart(6, "0")}中é;`).join("")}`;
+		await Bun.write(path.join(testDir, "cjk.txt"), `${line}\n`);
+
+		const raw = await read("cjk.txt:raw:1-1");
+		const rest = await pageRest(raw);
+
+		expect(rest).not.toContain("\uFFFD");
+		// The preview is cut mid-character; the pages resume at that character.
+		expect(shownHead(raw).replace(/\uFFFD$/, "") + rest).toBe(line);
 	});
 
 	it("prints the command for a raw multi-range read that cannot show the line", async () => {
