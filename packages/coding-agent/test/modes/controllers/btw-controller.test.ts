@@ -252,6 +252,52 @@ describe("BtwController under Tern", () => {
 		expect(ctx.shell.overlays.open()).toBe(false);
 		expect(ctx.shell.focused()).toBe(before);
 	});
+
+	it("settles a note once its answer is final, restored ones too, and still sends what changes afterwards", async () => {
+		const turns = [Promise.withResolvers<TurnResult>(), Promise.withResolvers<TurnResult>()];
+		let asked = 0;
+		const turn: Turn = vi.fn((_args: TurnArgs) => turns[asked++]!.promise);
+		const ctx = makeCtx(fakeSession(turn));
+		Object.assign(ctx.sessionManager, { getBranch: () => [{ id: "leaf-1", type: "custom" }] });
+		await using ui = await nativeShell(ctx.shell);
+		const controller = track(new BtwController(ctx));
+		/** The note as Tern holds it. */
+		const held = () => {
+			const [node] = ui.surface().main;
+			const text = JSON.stringify(ui.tree(node!.id));
+			return { settled: ui.tern.doc(ui.sf).settled.has(node!.id), text };
+		};
+
+		await controller.start("Why?");
+		turn.mock.calls[0]?.[0].onTextDelta?.("Partial");
+		expect(held().text).toContain("Partial");
+		expect(held().settled).toBe(false);
+		turns[0]!.resolve(reply("First answer"));
+		await drain();
+		expect(held().text).toContain("First answer");
+		expect(held().settled).toBe(true);
+
+		// A rebuild drops the block; the note comes back already final.
+		ctx.shell.transcript.remove(noteIn(ctx.shell).block);
+		expect(ui.surface().main).toHaveLength(0);
+		await controller.placeNotes();
+		expect(held().text).toContain("First answer");
+		expect(held().settled).toBe(true);
+
+		noteIn(ctx.shell).press("btw-expand");
+		expect(held().text).toContain("btw-focus");
+		expect(await controller.submitFollowUp("And then?")).toBe(true);
+		turn.mock.calls[1]?.[0].onTextDelta?.("Streaming follow");
+		expect(held().text).toContain("Streaming follow");
+		turns[1]!.resolve(reply("Second answer"));
+		await drain();
+		expect(held().text).toContain("Second answer");
+		expect(held().settled).toBe(true);
+
+		noteIn(ctx.shell).press("btw-fold");
+		expect(held().text).toContain("btw-expand");
+		expect(held().settled).toBe(true);
+	});
 });
 
 describe("BtwController", () => {

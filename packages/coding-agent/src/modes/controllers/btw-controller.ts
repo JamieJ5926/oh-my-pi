@@ -1504,7 +1504,10 @@ export class BtwController {
 
 	#publish(request: BtwRequest): void {
 		this.#refreshHistory();
-		this.#notes.get(request.record.id)?.record.set(request.record);
+		const note = this.#notes.get(request.record.id);
+		if (!note) return;
+		note.record.set(request.record);
+		this.#settleNoteOnceFinal(note);
 	}
 
 	async #runRequest(request: BtwRequest): Promise<void> {
@@ -1618,6 +1621,16 @@ export class BtwController {
 		return note;
 	}
 
+	/**
+	 * Settles a placed note once its topic has no turn running, so Tern may trim past it. A note that changes
+	 * again (a follow-up, a fold) stays settled: the native renderer describes it anew.
+	 */
+	#settleNoteOnceFinal(note: BtwNoteView): void {
+		const block = note.block;
+		if (!block || block.node.disposed || isRunning(note.record.peek())) return;
+		this.ctx.shell.transcript.settle(block);
+	}
+
 	/** Mounts `note` live (it changes as its topic does) before `before`, else at the transcript's end. */
 	#mountNote(note: BtwNoteView, before?: TranscriptBlock): void {
 		const id = note.record.peek().id;
@@ -1638,6 +1651,7 @@ export class BtwController {
 				}),
 			{ live: true, ...(before ? { before } : {}) },
 		);
+		this.#settleNoteOnceFinal(note);
 	}
 
 	/** A note's right-click entries: what can be done with its topic now; a press re-checks. */
@@ -1767,7 +1781,10 @@ export class BtwController {
 			if (existing) note.record.set(record);
 			notes.set(record.id, note);
 			// Still in the transcript (a rebuild that kept it): it stays where it is.
-			if (note.block && shown.has(note.block)) continue;
+			if (note.block && shown.has(note.block)) {
+				this.#settleNoteOnceFinal(note);
+				continue;
+			}
 			const before = anchors.find(anchor => anchor.at > record.createdAt)?.block;
 			inserts.push({ before, at: record.createdAt, note });
 		}
