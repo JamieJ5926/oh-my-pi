@@ -863,6 +863,57 @@ describe("buildSessionContext with aborted turns", () => {
 		expect(roles(ctx)).toEqual(["user", "user"]);
 	});
 
+	const bangBash = (id: string, parentId: string): SessionMessageEntry => ({
+		type: "message",
+		id,
+		parentId,
+		timestamp: T,
+		message: {
+			role: "bashExecution",
+			command: "ls",
+			output: "file",
+			exitCode: 0,
+			cancelled: false,
+			truncated: false,
+			excludeFromContext: true,
+			timestamp: 1,
+		},
+	});
+
+	it.each([
+		["a `!!` bash row", bangBash("x1", "a1")],
+		["an async-result row", custom("x1", "a1", "async-result", "job done", "agent")],
+	])("drops an interrupted reply replaced by /retry across %s", (_name, between) => {
+		const ctx = buildSessionContext([
+			msg("u1", null, "user", "explain"),
+			asst("a1", "u1", [{ type: "text", text: "discarded" }], "aborted", interrupted),
+			between,
+			asst("a2", "x1", [{ type: "text", text: "replacement" }], "stop", source),
+		]);
+		expect(JSON.stringify(wire(ctx.messages))).not.toContain("discarded");
+	});
+
+	it("drops an interrupted reply when the /retry request left an empty error turn", () => {
+		const ctx = buildSessionContext([
+			msg("u1", null, "user", "explain"),
+			asst("a1", "u1", [{ type: "text", text: "discarded" }], "aborted", interrupted),
+			asst("a2", "a1", [], "error", { ...source, errorMessage: "rejected" }),
+		]);
+		expect(roles(ctx)).toEqual(["user"]);
+	});
+
+	it("keeps an interrupted reply followed by a `!!` bash row and a user follow-up", () => {
+		const { live, rebuilt } = requests([
+			msg("u1", null, "user", "explain"),
+			asst("a1", "u1", [{ type: "text", text: "partial answer" }], "aborted", interrupted),
+			bangBash("x1", "a1"),
+			msg("u2", "x1", "user", "shorter"),
+			asst("a2", "u2", [{ type: "text", text: "short" }], "stop", source),
+		]);
+		expect(rebuilt).toEqual(live);
+		expect(JSON.stringify(rebuilt)).toContain("partial answer");
+	});
+
 	it("sends the same request for an empty interrupted turn", () => {
 		const { live, rebuilt } = requests([
 			msg("u1", null, "user", "explain"),

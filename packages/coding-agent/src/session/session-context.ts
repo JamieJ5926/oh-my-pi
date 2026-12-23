@@ -1032,6 +1032,23 @@ export function buildBranchContext(
 	for (const message of messages) {
 		if (message.role === "toolResult") pairedToolResultIds.add(message.toolCallId);
 	}
+	// Scanned on the path, not `messages`: a /retry attempt replaces the turn even when the request omits that attempt.
+	const replacedTurns = new Set<AgentMessage>();
+	let attempt: AgentMessage | undefined;
+	for (const entry of path) {
+		const message =
+			entry.type === "message"
+				? entry.message
+				: entry.type === "custom_message"
+					? customMessageEntryMessage(entry)
+					: undefined;
+		if (message?.role === "assistant") {
+			if (attempt) replacedTurns.add(attempt);
+			attempt = message;
+		} else if (message && isUserWrittenPrompt(message)) {
+			attempt = undefined;
+		}
+	}
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const message = messages[i];
 		if (message.role !== "assistant") continue;
@@ -1058,6 +1075,7 @@ export function buildBranchContext(
 				// row instead of silently erasing the turn's activity.
 				(rewritten as AgentMessage & StrippedToolCallsMarker).strippedToolCalls = strippedToolCalls;
 			}
+			if (replacedTurns.has(message)) replacedTurns.add(rewritten);
 			messages[i] = rewritten;
 		}
 	}
@@ -1068,19 +1086,11 @@ export function buildBranchContext(
 	// labels, etc.); otherwise a resumed session replays a dead partial turn
 	// and can spend minutes reprocessing old context before the new prompt.
 	// Keep user-interrupted turns (live sends them; convertToLlm handles empty ones)
-	// unless another assistant turn follows directly: /retry replaced that one.
+	// unless another assistant turn follows before the next user-written prompt: /retry replaced that one.
 	// Keep the interrupted-thinking continuity pair: convertToLlm strips the
 	// unsafe trailing thinking from that assistant and sends the hidden
 	// continuity note instead.
 	if (!options?.transcript) {
-		// Found before the drop loop splices: a replacement may itself be removed by it.
-		const replacedTurns = new Set<AgentMessage>();
-		let followedByAssistant: AgentMessage | undefined;
-		for (const message of messages) {
-			if (message.role === "toolResult") continue;
-			if (message.role === "assistant" && followedByAssistant) replacedTurns.add(followedByAssistant);
-			followedByAssistant = message.role === "assistant" ? message : undefined;
-		}
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const message = messages[i];
 			if (message?.role !== "assistant") continue;
