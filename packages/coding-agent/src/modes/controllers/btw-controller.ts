@@ -222,6 +222,8 @@ export class BtwController {
 	 * instruction and a closed block, so older history never sends. Entries outlive session changes.
 	 */
 	readonly #injects = new Map<string, "ready" | "sending" | "sent">();
+	/** The user's message per span turn (`getBtwTurnKey`): its magic keywords go to main with the turn's block. */
+	readonly #spanQuestions = new Map<string, string>();
 	/**
 	 * Sends awaiting dispatch, by text (the session reports drops by text alone): a dropped prompt
 	 * comes back here instead of the editor. An idle send keeps its entry until its turn settles.
@@ -895,7 +897,7 @@ export class BtwController {
 				aside?.delivery.set("failed");
 			},
 			undefined,
-			aside ? { images: options?.images, aside } : undefined,
+			{ images: options?.images, aside, keywordText: this.#spanQuestions.get(key) },
 		);
 	}
 
@@ -990,8 +992,9 @@ export class BtwController {
 		/**
 		 * A `btw → main` request's images (its question's), and the aside card already showing it: while that card
 		 * is on screen, main's transcript draws no `btw → main` block for it (one after a rebuild drops the card).
+		 * `keywordText` is the user's message a span turn answered.
 		 */
-		inject?: { images?: ImageContent[]; aside?: BtwAsideView },
+		inject?: { images?: ImageContent[]; aside?: BtwAsideView; keywordText?: string },
 	): Promise<void> {
 		const session = this.ctx.session;
 		if (session.hasPendingDeferredExtensions) {
@@ -1065,7 +1068,7 @@ export class BtwController {
 						display: true,
 						attribution: "user",
 					},
-					{ ...delivery, queueChipText: text },
+					{ ...delivery, queueChipText: text, keywordText: inject?.keywordText },
 				);
 			}
 			// A drop while queueing resolves without admission: nothing was sent.
@@ -1321,6 +1324,7 @@ export class BtwController {
 			}
 			if (spanTurn) {
 				spanTurn.span.record = request.record;
+				this.#spanQuestions.set(getBtwTurnKey(request.record), spanTurn.message.question);
 				const views = this.#asideTopics.get(request.record.id) ?? [];
 				if (spanTurn.message.aside) views.push(spanTurn.message.aside);
 				this.#asideTopics.set(request.record.id, views);

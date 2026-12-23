@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, type Mock, vi } from "bun:test";
+import { type } from "@oh-my-pi/omptype";
 import type { AssistantMessage, ImageContent, Message } from "@oh-my-pi/pi-ai";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -42,6 +43,7 @@ import {
 	notesIn,
 	setNative,
 } from "../../helpers/btw-ui";
+import { useSessionHarness } from "../../helpers/agent-session-8";
 import { nativeShell } from "../../helpers/native-shell";
 import { assistantMessage } from "../../helpers/tcodingagen17";
 
@@ -1918,5 +1920,103 @@ describe("BtwController inject", () => {
 		expect(ctx.showError).toHaveBeenCalledWith(expect.stringContaining("Provider crashed mid-turn"));
 		expect(ctx.showError).not.toHaveBeenCalledWith(expect.stringContaining("Cannot inject"));
 		expect(prompt).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("BtwController while working: what the main agent receives", () => {
+	const harness = useSessionHarness();
+
+	/**
+	 * A real main session held mid-stream on `task`; the side turn answers each message with the next of `blocks`
+	 * (an Error makes that turn fail).
+	 */
+	async function working(
+		blocks: readonly (string | Error)[],
+		settings: Record<string, unknown> = {},
+		task = "build the homepage",
+	) {
+		const gate = Promise.withResolvers<void>();
+		const streaming = Promise.withResolvers<void>();
+		const { session, sessionManager } = harness.create({
+			settings,
+			mock: {
+				handler: async () => {
+					streaming.resolve();
+					await gate.promise;
+					return { content: ["done"] };
+				},
+			},
+			tools: ["task", "eval"].map(name => ({
+				name,
+				label: name,
+				description: `Mock ${name} tool`,
+				parameters: type({}),
+				execute: async () => ({ content: [{ type: "text" as const, text: "ok" }] }),
+			})),
+		});
+		let turns = 0;
+		vi.spyOn(session, "runEphemeralTurn").mockImplementation(async args => {
+			const block = blocks[turns++]!;
+			if (block instanceof Error) throw block;
+			const text = `<inject>${block}</inject>`;
+			args.onTextDelta?.(text);
+			return reply(text);
+		});
+		const run = session.prompt(task);
+		await streaming.promise;
+		const ctx = makeCtx(session);
+		ctx.sessionManager = sessionManager;
+		const controller = track(new BtwController(ctx));
+
+		/** Sends each text mid-run, waits for them to reach main's queue, then lets main finish. */
+		return async (...texts: string[]) => {
+			for (const text of texts) {
+				expect(await controller.askWhileWorking({ question: text, draft: { text } })).toBe(true);
+			}
+			const delivered = () =>
+				session.agent
+					.peekSteeringQueue()
+					.filter(m => m.role === "user" || (m.role === "custom" && m.customType === BTW_INJECT_MESSAGE_TYPE));
+			for (let tick = 0; tick < 500 && delivered().length < texts.length; tick++) await Bun.sleep(1);
+			expect(delivered()).toHaveLength(texts.length);
+			const budget = sessionManager.getTurnBudget();
+			gate.resolve();
+			await run;
+			// Everything main took in after its task, in order: a notice or inject by type, a message by role.
+			const received = session.messages
+				.filter(m => m.role !== "assistant")
+				.slice(1)
+				.map(m => (m.role === "custom" ? m.customType : m.role));
+			return { received, budget };
+		};
+	}
+
+	it("puts each typed message's keyword notices, once, before its own injected block", async () => {
+		const send = await working(["Add the new arrivals.", "Then tidy up."]);
+		const { received } = await send("ultrathink about new arrivals", "orchestrate workflowz jevify the cleanup");
+		expect(received).toEqual([
+			"ultrathink-notice",
+			BTW_INJECT_MESSAGE_TYPE,
+			"orchestrate-notice",
+			"workflow-notice",
+			"jevify-notice",
+			BTW_INJECT_MESSAGE_TYPE,
+		]);
+	});
+
+	it.each([
+		["only the side model wrote the keyword", "add new arrivals", "ultrathink about new arrivals", {}],
+		["magic keywords are off", "ultrathink about new arrivals", "Add them.", { "magicKeywords.enabled": false }],
+	] as const)("adds no notice when %s, and keeps the running turn's budget", async (_case, typed, block, settings) => {
+		const send = await working([block], settings, "build the homepage +200k");
+		const { received, budget } = await send(typed);
+		expect(received).toEqual([BTW_INJECT_MESSAGE_TYPE]);
+		expect(budget.total).toBe(200_000);
+	});
+
+	it("sends the typed message with one notice when the side turn fails before its block", async () => {
+		const send = await working([new Error("boom")]);
+		const { received } = await send("ultrathink about new arrivals");
+		expect(received).toEqual(["ultrathink-notice", "user"]);
 	});
 });
