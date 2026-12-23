@@ -28,6 +28,8 @@ export interface TruncationMeta {
 	nextOffset?: number;
 	/** The single shown line is a byte-capped preview of one oversized line; renders a "partial" notice. */
 	partialLine?: boolean;
+	/** How to read the rest of a `partialLine` preview, which no selector reaches. */
+	lineRecovery?: string;
 }
 
 /** Source resolution info for the output; `report` is a complete aggregate whose entries may hold incomplete captures. */
@@ -207,6 +209,7 @@ export function formatTruncationMetaNotice(truncation: TruncationMeta, source?: 
 				: `Showing ${outputLines} of ${totalLines} lines`;
 		if (truncation.truncatedBy === "bytes") notice += ` (${formatBytes(truncation.maxBytes ?? outputBytes)} limit)`;
 	}
+	if (truncation.lineRecovery) notice += `. ${truncation.lineRecovery}`;
 	// A partial-line preview has no continuation offset.
 	if (truncation.nextOffset != null && (truncation.direction === "middle" || !truncation.partialLine)) {
 		notice += `. Use :${truncation.nextOffset}- to continue`;
@@ -257,6 +260,7 @@ export function formatOutputNotice(meta: OutputMeta | undefined): string {
 			const { first, last } = c.lines;
 			const cap = c.rawByteCap === undefined ? "whole" : `uncut, byte-capped at ${formatBytes(c.rawByteCap)}`;
 			columnNotice += `. Use ${selectorBase}:raw:${first}-${first} to read line ${first} ${cap}`;
+			if (c.rawByteCap !== undefined) columnNotice += "; that read prints a shell command for the rest";
 			if (last > first) columnNotice += `; cut lines run to line ${last}, each read the same way`;
 		} else if (c.artifactId != null) {
 			columnNotice += `. ${formatFullOutputReference(c.artifactId, c.artifactElidedBytes)}`;

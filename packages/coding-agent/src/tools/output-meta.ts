@@ -65,6 +65,8 @@ export interface TruncationMetaInput {
 	artifactId?: string;
 	/** Byte budget that stopped the read, when truncation is byte-limited. */
 	maxBytes?: number;
+	/** How to read the rest of an oversized first line, shown with its partial-line notice. */
+	lineRecovery?: string;
 	/** Override the derived continuation line; `null` suppresses an unsafe continuation hint. */
 	nextOffset?: number | null;
 }
@@ -94,7 +96,7 @@ export class OutputMetaBuilder {
 	truncation(result: TruncationResult, options: TruncationMetaInput): this {
 		if (!result.truncated) return this;
 
-		const { direction, startLine = 1, totalFileLines, artifactId, maxBytes } = options;
+		const { direction, startLine = 1, totalFileLines, artifactId, maxBytes, lineRecovery } = options;
 		const outputLines = result.outputLines ?? result.totalLines;
 		const outputBytes = result.outputBytes ?? result.totalBytes;
 		const isMiddle = direction === "middle" || result.truncatedBy === "middle";
@@ -119,6 +121,7 @@ export class OutputMetaBuilder {
 				outputBytes,
 				shownRange: { start: startLine, end: startLine },
 				partialLine: true,
+				lineRecovery,
 				artifactId,
 			};
 			return this;

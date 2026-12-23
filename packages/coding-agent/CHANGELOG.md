@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Reading a line longer than the read cap now prints a shell command for the rest of it, instead of sending the agent back to a `:raw` read that returns the same start again ([#23569](https://github.com/can1357/oh-my-pi/issues/23569)).
+
 ## [19.8.11] - 2026-12-23
 
 ### Added

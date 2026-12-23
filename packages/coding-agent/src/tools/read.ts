@@ -101,6 +101,8 @@ import { truncateForPrompt } from "./approval";
 import { approvalDirectoryKey } from "./approval-cache";
 import { approvalTargetKey, approvalTargetNamesFile, isApprovalPublicUrl } from "./approval-targets";
 import { resolveArtifactSpillThreshold, resolveInlineByteCapBudget, resolveOutputMaxColumns } from "./output-meta";
+import { quotePosixArgument } from "../utils/shell-quote";
+import type { Settings } from "../config/settings";
 import {
 	expandPath,
 	formatPathRelativeToCwd,
@@ -357,10 +359,34 @@ function formatOmittedRequestedLineNotice(
 	line: NonNullable<ReadLineWindow["byteLimitLine"]>,
 	maxBytes: number,
 	rawTarget: string,
+	rawLineBudget: number,
 ): string {
+	const rest = line.byteLength > rawLineBudget ? "; that read prints a shell command for the rest" : "";
 	return `[Line ${line.index + 1} is ${formatBytes(
 		line.byteLength,
-	)} and could not fit after preceding context in the ${formatBytes(maxBytes)} read budget. Use ${rawTarget} to read that line without context (byte-capped if it exceeds the budget), or widen the requested range to increase the budget.]`;
+	)} and could not fit after preceding context in the ${formatBytes(maxBytes)} read budget. Use ${rawTarget} to read that line without context (byte-capped if it exceeds the budget${rest}), or widen the requested range to increase the budget.]`;
+}
+
+/** The most bytes of one line a `:raw:N-N` read returns. `unspilled` reads are not bounded by the spill threshold. */
+function rawLineByteBudget(settings: Settings, unspilled: boolean | undefined): number {
+	return unspilled ? DEFAULT_MAX_BYTES : Math.min(DEFAULT_MAX_BYTES, resolveArtifactSpillThreshold(settings));
+}
+
+/**
+ * No selector addresses bytes inside a line, so past the read budget the rest is paged with a shell command (only
+ * printed, never run). Pages stay under the bash tool's spill threshold and column cap. One line: notice matchers
+ * expect it.
+ */
+function formatLongLineRecovery(
+	settings: Settings,
+	absolutePath: string,
+	lineNumber: number,
+	shownBytes: number,
+): string {
+	const page = Math.min(40_000, Math.floor(resolveArtifactSpillThreshold(settings) * 0.75));
+	const maxColumns = Math.floor(resolveOutputMaxColumns(settings));
+	const width = maxColumns > 0 ? Math.min(500, maxColumns) : 500;
+	return `To read the rest of line ${lineNumber}, run \`sed -n '${lineNumber}p' ${quotePosixArgument(absolutePath)} | tail -c +${shownBytes + 1} | head -c ${page} | fold -b -w ${width}\`, then add ${page} to the \`tail -c +\` number and repeat until the output is empty`;
 }
 
 /**
@@ -2208,6 +2234,8 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			) * 512,
 		);
 		let spillBytes = 0;
+		// Raw output carries no notes to the model, so a line it cannot show at all gets its recovery in the body.
+		const rawRecoveries: string[] = [];
 		let displayContent: { text: string; startLine: number; lineNumbers?: Array<number | null> } | undefined;
 
 		for (let rangeIndex = 0; rangeIndex < ranges.length; rangeIndex++) {
@@ -2253,8 +2281,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 				// A line larger than the whole budget cannot be continued by line range.
 				const limitLine = window.byteLimitLine;
 				if (
-					spillTarget &&
-					!rawSelector &&
+					(spillTarget || rawSelector) &&
 					stoppedInRange &&
 					collectedLines.length === 0 &&
 					limitLine &&
@@ -2273,11 +2300,18 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			let budgetSpent = false;
 			if (oversizedLine) {
 				const lineNumber = oversizedLine.index + 1;
-				notices.push(
-					`[Line ${lineNumber} is ${formatBytes(oversizedLine.byteLength)}, exceeds the ${formatBytes(
-						readBudget,
-					)} read budget. Use ${selectorBase}:raw:${lineNumber}-${lineNumber} to read it byte-capped]`,
-				);
+				const oversized = `Line ${lineNumber} is ${formatBytes(oversizedLine.byteLength)}, exceeds the ${formatBytes(
+					readBudget,
+				)} read budget`;
+				if (rawSelector) {
+					rawRecoveries.push(
+						`[${oversized}. ${formatLongLineRecovery(this.session.settings, absolutePath, lineNumber, 0)}]`,
+					);
+				} else {
+					notices.push(
+						`[${oversized}. Use ${selectorBase}:raw:${lineNumber}-${lineNumber} to read it byte-capped; that read prints a shell command for the rest]`,
+					);
+				}
 			} else if (stoppedInRange) {
 				const nextLine = range.startLine + collectedLines.length;
 				// A spill read's ranges share the budget, so the continuation carries every later range too.
@@ -2357,6 +2391,9 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 			const notice = notices.join("\n");
 			const allRangesSkipped = skippedRanges === ranges.length;
 			outputText = appendReadBoundsNotice(outputText, notice, details, allRangesSkipped && fileSize > 0);
+		}
+		if (rawRecoveries.length > 0) {
+			outputText = [outputText, ...rawRecoveries].filter(Boolean).join("\n");
 		}
 		return { outputText, columnCut: cuts.cut, details };
 	}
@@ -3035,6 +3072,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 						totalFileLines?: number;
 						nextOffset?: number | null;
 						maxBytes?: number;
+						lineRecovery?: string;
 					};
 			  }
 			| undefined;
@@ -3569,6 +3607,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 					};
 
 					let outputText: string;
+					const rawLineBudget = rawLineByteBudget(this.session.settings, located?.spec.unspilledPages);
 
 					if (firstLineExceedsLimit) {
 						const firstLineBytes = firstLineByteLength ?? 0;
@@ -3587,6 +3626,13 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 							)}, exceeds ${formatBytes(maxBytesForRead)} limit. Unable to display a valid UTF-8 snippet.]`;
 						}
 						sourcePath = absolutePath;
+						// Hashline output shows none of the line, so its recovery starts at the first byte.
+						const lineRecovery = formatLongLineRecovery(
+							this.session.settings,
+							absolutePath,
+							startLineDisplay,
+							shouldAddHashLines ? 0 : snippet.bytes,
+						);
 						if (truncation) {
 							details = { truncation: toReadTruncationStats(truncation) };
 							truncationInfo = {
@@ -3596,14 +3642,15 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 									startLine: startLineDisplay,
 									totalFileLines,
 									maxBytes: maxBytesForRead,
+									lineRecovery,
 								},
 							};
 						} else {
 							outputText += shouldAddHashLines
-								? "\n\n[File not scanned to EOF]"
+								? `\n\n[File not scanned to EOF. ${lineRecovery}]`
 								: `\n\n[Showing line ${startLineDisplay} (partial, ${formatBytes(
 										snippet.bytes,
-									)} of ${formatBytes(firstLineBytes)}); file not scanned to EOF]`;
+									)} of ${formatBytes(firstLineBytes)}); file not scanned to EOF. ${lineRecovery}]`;
 							details = {};
 						}
 					} else if (!reachedEof) {
@@ -3616,6 +3663,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 								omittedSelectedLine,
 								maxBytesForRead,
 								`${selectorBase}:raw:${lineNumber}-${lineNumber}`,
+								rawLineBudget,
 							)}`;
 						} else if (!rawSelector || limit === undefined || userLimitedLines < limit) {
 							outputText += `\n\n[More lines in file (${formatBytes(
@@ -3633,6 +3681,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 								omittedSelectedLine,
 								maxBytesForRead,
 								`${selectorBase}:raw:${lineNumber}-${lineNumber}`,
+								rawLineBudget,
 							)}`;
 						}
 						details = { truncation: toReadTruncationStats(truncation) };
@@ -3808,9 +3857,7 @@ export class ReadTool implements AgentTool<typeof readSchema, ReadToolDetails>, 
 		const columnCut = cuts.cut;
 		if (columnCut) {
 			// A `:raw:N-N` read gets the budget of a one-line raw page; a cut line past it comes back byte-capped.
-			const rawLineBudget = located?.spec.unspilledPages
-				? DEFAULT_MAX_BYTES
-				: Math.min(DEFAULT_MAX_BYTES, resolveArtifactSpillThreshold(this.session.settings));
+			const rawLineBudget = rawLineByteBudget(this.session.settings, located?.spec.unspilledPages);
 			resultBuilder.limits({
 				columnMax: columnCut.maxColumn,
 				columnLines: { first: columnCut.first, last: columnCut.last },
