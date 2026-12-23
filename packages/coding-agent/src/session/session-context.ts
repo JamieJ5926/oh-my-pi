@@ -1067,17 +1067,25 @@ export function buildBranchContext(
 	// later user message follows through non-context entries (`session_exit`,
 	// labels, etc.); otherwise a resumed session replays a dead partial turn
 	// and can spend minutes reprocessing old context before the new prompt.
-	// Keep user-interrupted turns: live state sends them, so dropping one on
-	// rebuild changes the prompt-cache prefix. convertToLlm handles empty ones.
+	// Keep user-interrupted turns (live sends them; convertToLlm handles empty ones)
+	// unless another assistant turn follows directly: /retry replaced that one.
 	// Keep the interrupted-thinking continuity pair: convertToLlm strips the
 	// unsafe trailing thinking from that assistant and sends the hidden
 	// continuity note instead.
 	if (!options?.transcript) {
+		// Found before the drop loop splices: a replacement may itself be removed by it.
+		const replacedTurns = new Set<AgentMessage>();
+		let followedByAssistant: AgentMessage | undefined;
+		for (const message of messages) {
+			if (message.role === "toolResult") continue;
+			if (message.role === "assistant" && followedByAssistant) replacedTurns.add(followedByAssistant);
+			followedByAssistant = message.role === "assistant" ? message : undefined;
+		}
 		for (let i = messages.length - 1; i >= 0; i--) {
 			const message = messages[i];
 			if (message?.role !== "assistant") continue;
 			if (message.stopReason !== "aborted" && message.stopReason !== "error") continue;
-			if (message.stopReason === "aborted" && isUserInterruptAbort(message)) continue;
+			if (message.stopReason === "aborted" && isUserInterruptAbort(message) && !replacedTurns.has(message)) continue;
 			const next = messages[i + 1];
 			if (next?.role === "custom" && next.customType === INTERRUPTED_THINKING_MESSAGE_TYPE) continue;
 			// A failed turn that emitted tool calls persists paired synthetic

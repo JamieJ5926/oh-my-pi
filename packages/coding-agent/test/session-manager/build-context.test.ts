@@ -837,6 +837,32 @@ describe("buildSessionContext with aborted turns", () => {
 		expect(roles(ctx)).toEqual(["user", "user"]);
 	});
 
+	it("drops an interrupted reply and its result once /retry replaced it", () => {
+		const u1 = msg("u1", null, "user", "run it");
+		const a2 = asst("a2", "r1", [{ type: "text", text: "replacement" }], "stop", source);
+		const u2 = msg("u2", "a2", "user", "thanks");
+		const rebuilt = wire(
+			buildSessionContext([
+				u1,
+				asst("a1", "u1", [{ type: "text", text: "discarded" }, call("call_1")], "aborted", interrupted),
+				toolResult("r1", "a1", "call_1"),
+				a2,
+				u2,
+			]).messages,
+		);
+		expect(rebuilt).toEqual(wire([u1.message, a2.message, u2.message]));
+	});
+
+	it("drops an interrupted reply when its replacement failed", () => {
+		const ctx = buildSessionContext([
+			msg("u1", null, "user", "explain"),
+			asst("a1", "u1", [{ type: "text", text: "discarded" }], "aborted", interrupted),
+			asst("a2", "a1", [{ type: "text", text: "failed" }], "error", { ...source, errorMessage: "overloaded" }),
+			msg("u2", "a2", "user", "again"),
+		]);
+		expect(roles(ctx)).toEqual(["user", "user"]);
+	});
+
 	it("sends the same request for an empty interrupted turn", () => {
 		const { live, rebuilt } = requests([
 			msg("u1", null, "user", "explain"),
