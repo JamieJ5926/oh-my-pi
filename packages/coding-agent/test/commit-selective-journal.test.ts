@@ -69,7 +69,27 @@ describe("change journal", () => {
 		expect(await bytesUnder(dir)).toBeLessThan(versions[0].length);
 	});
 
-	it("continues a path after a restart and drops history written against content it cannot see", async () => {
+	it("replays every write when two journal instances alternate on one file", async () => {
+		const dir = await artifactsDir();
+		const a = new ChangeJournal(dir);
+		const b = new ChangeJournal(dir);
+		const writes: Array<[ChangeJournal, string | null, string]> = [
+			[a, null, "v1\n"],
+			[b, "v1\n", "v1\nv2\n"],
+			[a, "v1\nv2\n", "v1\nv2\nv3\n"],
+			[b, "v1\nv2\nv3\n", "v1\nv2\nv3\nv4\n"],
+			// The content was reverted outside the journal, back to what `a` itself left.
+			[a, "v1\nv2\nv3\n", "v1\nv2\nv3\nv5\n"],
+		];
+		for (const [journal, before, after] of writes) {
+			record(journal, before, after);
+			await journal.flush();
+		}
+
+		expect(await replay(a)).toEqual(writes.map(([, before, after]) => [before, after]));
+	});
+
+	it("continues a path after a restart and keeps the writes of a writer that has not seen it", async () => {
 		const dir = await artifactsDir();
 		const first = new ChangeJournal(dir);
 		record(first, null, "one\n");
@@ -82,14 +102,21 @@ describe("change journal", () => {
 			["one\nuser\n", "one\nuser\ntwo\n"],
 		]);
 
-		// The first process still diffs against "one\n", which is no longer what the journal ends with.
+		// The first process still diffs against "one\n", which is no longer what the journal ends with;
+		// its records name that content, so replay starts them from it.
 		record(first, "one\nuser\ntwo\n", "one\nuser\ntwo\nthree\n");
 		record(first, "one\nuser\ntwo\nthree\n", "one\nuser\ntwo\nthree\nfour\n");
 		await first.flush();
-		expect(await replay(second)).toBeUndefined();
+		const writes: Array<[string | null, string | null]> = [
+			[null, "one\n"],
+			["one\nuser\n", "one\nuser\ntwo\n"],
+			["one\nuser\ntwo\n", "one\nuser\ntwo\nthree\n"],
+			["one\nuser\ntwo\nthree\n", "one\nuser\ntwo\nthree\nfour\n"],
+		];
+		expect(await replay(second)).toEqual(writes);
 
 		const third = new ChangeJournal(dir);
 		record(third, "one\nuser\ntwo\nthree\nfour\n", "five\n");
-		expect(await replay(third)).toEqual([["one\nuser\ntwo\nthree\nfour\n", "five\n"]]);
+		expect(await replay(third)).toEqual([...writes, ["one\nuser\ntwo\nthree\nfour\n", "five\n"]]);
 	});
 });

@@ -11,8 +11,8 @@
  * the Python, Node and Bun it launches wrote; the eval kernels report each cell's writes (`eval/touch-log.ts`).
  *
  * A file is stored whole once, as it was before its first recorded write. Every later record holds
- * line changes against the content the previous record left ({@link ChangeRecord.gap},
- * {@link ChangeRecord.edit}); {@link ChangeJournal.snapshots} replays that chain.
+ * line changes against the content an earlier record left ({@link ChangeRecord.from},
+ * {@link ChangeRecord.gap}, {@link ChangeRecord.edit}); {@link ChangeJournal.snapshots} replays them.
  *
  * `draft.ts` reads the journal to preselect an agent's own lines when committing.
  */
@@ -53,8 +53,8 @@ export type LineDelta = Array<[start: number, removed: number, inserted: string[
 type StoredDelta = LineDelta | string;
 
 /**
- * One write of a file by an agent's edit tool. A path's records form a chain: each starts from the
- * content the previous one left, unless it carries a `base`.
+ * One write of a file by an agent's edit tool. A path's record starts from the content an earlier
+ * one left (`from`), unless it carries a `base`.
  */
 export interface ChangeRecord extends JournalAgent {
 	type: "change";
@@ -70,7 +70,9 @@ export interface ChangeRecord extends JournalAgent {
 	 * and again after a restart, an unstored record, or a long time without a write.
 	 */
 	base?: string | null;
-	/** Changes nobody recorded, between the previous record's result and the content this write replaced. */
+	/** Hash of the content this record's writer built it against; set without a `base`. */
+	from?: string;
+	/** Changes nobody recorded, between the `from` content and the content this write replaced. */
 	gap?: StoredDelta;
 	/** Changes this write made. Absent when a snapshot was too large or binary; replay cannot pass such a record. */
 	edit?: StoredDelta;
@@ -222,8 +224,9 @@ export class ChangeJournal {
 				const before = toLines(input.before);
 				if (tip === undefined) {
 					record.base = input.before === null ? null : await this.#storeBlob(input.before);
-				} else if (tip !== input.before) {
-					record.gap = await this.#storeDelta(lineDelta(toLines(tip), before));
+				} else {
+					record.from = contentSum(tip);
+					if (tip !== input.before) record.gap = await this.#storeDelta(lineDelta(toLines(tip), before));
 				}
 				record.edit = await this.#storeDelta(lineDelta(before, toLines(input.after)));
 				record.sum = contentSum(input.after);
@@ -264,30 +267,50 @@ export class ChangeJournal {
 	async snapshots(records: readonly ChangeRecord[]): Promise<RecordedWrite[] | undefined> {
 		let writes: RecordedWrite[] = [];
 		let tip: Content | undefined;
+		let tipSum: string | undefined;
+		// Contents replayed records left, by sum: another writer's record may start from an older one.
+		const results = new Map<string, string | null>();
 		for (const record of records) {
-			const before = await this.#contentBefore(record, tip);
+			const before = await this.#contentBefore(record, tip, tipSum, results);
 			const edit = record.edit === undefined ? undefined : await this.#loadDelta(record.edit);
 			const lines = before && edit && applyDelta(before.lines, edit);
 			tip = lines && { lines, text: fromLines(lines) };
 			if (!before || !tip || contentSum(tip.text) !== record.sum) {
 				writes = [];
+				results.clear();
 				tip = undefined;
+				tipSum = undefined;
 				continue;
 			}
+			tipSum = record.sum;
+			if (tipSum !== undefined) results.set(tipSum, tip.text);
 			writes.push({ agent: record.agent, before: before.text, after: tip.text });
 		}
 		return writes.length > 0 ? writes : undefined;
 	}
 
-	/** Content `record`'s write replaced: its `base`, else what the previous record left (`tip`) plus its `gap`. */
-	async #contentBefore(record: ChangeRecord, tip: Content | undefined): Promise<Content | undefined> {
+	/**
+	 * Content `record`'s write replaced: its `base`, else its `from` content plus its `gap`. That is what
+	 * the previous record left (`tip`), unless `from` names an older one of `results`.
+	 */
+	async #contentBefore(
+		record: ChangeRecord,
+		tip: Content | undefined,
+		tipSum: string | undefined,
+		results: ReadonlyMap<string, string | null>,
+	): Promise<Content | undefined> {
 		if (record.base !== undefined) {
 			const text = record.base === null ? null : await this.#loadBlob(record.base);
 			return text === undefined ? undefined : { lines: toLines(text), text };
 		}
-		if (!tip || record.gap === undefined) return tip;
+		let start = tip;
+		if (record.from !== undefined && record.from !== tipSum) {
+			const text = results.get(record.from);
+			start = text === undefined ? undefined : { lines: toLines(text), text };
+		}
+		if (!start || record.gap === undefined) return start;
 		const gap = await this.#loadDelta(record.gap);
-		const lines = gap && applyDelta(tip.lines, gap);
+		const lines = gap && applyDelta(start.lines, gap);
 		return lines && { lines, text: fromLines(lines) };
 	}
 
