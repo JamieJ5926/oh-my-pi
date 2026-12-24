@@ -3885,9 +3885,7 @@ export class ModelRegistry {
 	#configuredDiscoveryCacheProviderId(providerConfig: DiscoveryProviderConfig): string {
 		const namespace = this.#discoveryTypeCacheNamespace(providerConfig);
 		const endpoints = this.#savedLoginBaseUrls(providerConfig.provider);
-		return endpoints.length === 0
-			? namespace
-			: `${namespace}:${Bun.hash(endpoints.sort().join("\n")).toString(36)}`;
+		return endpoints.length === 0 ? namespace : `${namespace}:${Bun.hash(endpoints.sort().join("\n")).toString(36)}`;
 	}
 
 	#discoveryTypeCacheNamespace(providerConfig: DiscoveryProviderConfig): string {
