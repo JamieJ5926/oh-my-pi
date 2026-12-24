@@ -6,6 +6,17 @@
 
 - vLLM login asks for the endpoint URL and stores it with the key, so requests and model discovery use the configured server. An empty key stores the no-auth marker, which is never sent as a bearer token.
 
+## [19.8.14] - 2026-12-24
+
+### Changed
+
+- Changed the default OpenAI API model from GPT-5.5 to GPT-6.1 Sol. With both an OpenAI API key and a ChatGPT sign-in, omp now starts on the ChatGPT subscription instead of the paid API.
+
+### Fixed
+
+- Fixed new Baseten, Novita, and ChatGPT (Codex) sign-ins starting on an arbitrary model because their default was retired; they now start on Kimi K3, Kimi K3.1 Pro, and GPT-6.1 Sol.
+- Fixed Novita login checking API keys against a model Novita no longer serves.
+
 ## [19.8.13] - 2026-12-24
 
 ### Added
