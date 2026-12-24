@@ -1,8 +1,9 @@
 import { calculateCost } from "@oh-my-pi/pi-catalog/models";
 import type { Api, FetchImpl, Model, Usage } from "@oh-my-pi/pi-catalog/types";
 import { type } from "@oh-my-pi/omptype";
-import { type ApiKey, withAuth } from "../auth-retry";
+import { type ApiKey, NO_AUTH_SENTINEL, withAuth } from "../auth-retry";
 import * as AIError from "../error";
+import { getProviderDefinition } from "../registry";
 import { readOpenAIErrorEnvelope } from "../utils/openai-http";
 import type { EmbeddingRequest, EmbeddingResult } from "./types";
 
@@ -97,12 +98,24 @@ export async function embedOpenAI(
 		...(request.dimensions !== undefined && { dimensions: request.dimensions }),
 		...(request.user !== undefined && { user: request.user }),
 	};
+	// A saved login stores endpoint and key together, so its provider must decode it before the request.
+	const definition = getProviderDefinition(model.provider);
+	const prepareLogin = definition?.decodeSavedLogin ? definition.prepareRequest : undefined;
 	const response = await withAuth(
 		options.apiKey,
 		async key => {
-			const attempt = await fetchImpl(`${model.baseUrl.replace(/\/+$/, "")}/embeddings`, {
+			// Per attempt: a rotated key is another login, with its own endpoint.
+			const prepared = prepareLogin?.(model, { apiKey: key });
+			const baseUrl = prepared ? prepared.model.baseUrl : model.baseUrl;
+			const bearer = prepared ? prepared.options.apiKey : key;
+			const keyless = prepared !== undefined && (!bearer || bearer === NO_AUTH_SENTINEL);
+			const attempt = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/embeddings`, {
 				method: "POST",
-				headers: { Authorization: `Bearer ${key}`, Accept: "application/json", "Content-Type": "application/json" },
+				headers: {
+					...(!keyless && { Authorization: `Bearer ${bearer}` }),
+					Accept: "application/json",
+					"Content-Type": "application/json",
+				},
 				body: JSON.stringify(body),
 				signal: options.signal,
 			});

@@ -45,6 +45,12 @@ export interface ProviderModelDiscoveryConfig {
 
 export type ProviderModelDiscoveryPreparer = (config: ProviderModelDiscoveryConfig) => ProviderModelDiscoveryConfig;
 
+/** A stored login that carries its own endpoint, decoded into the bearer and the only endpoint it may reach. */
+export interface SavedLogin {
+	readonly apiKey: string | undefined;
+	readonly baseUrl: string | undefined;
+}
+
 /**
  * Declarative description of a single provider's auth/login wiring. All
  * fields are optional except `id`/`name`; presence of a field opts the
@@ -83,6 +89,8 @@ export interface ProviderDefinition {
 	readonly prepareModelDiscovery?: ProviderModelDiscoveryPreparer;
 	/** Whether a stored API key is this provider's keyless marker (an empty optional-key login), not a credential. */
 	readonly isKeylessApiKey?: (apiKey: string) => boolean;
+	/** Decodes a stored key into its bearer and endpoint; `undefined` for a key bound to no endpoint. */
+	readonly decodeSavedLogin?: (storedKey: string) => SavedLogin | undefined;
 	// --- interactive login (OAuthProviderInterface-compatible) ---
 	/** Interactive login; flows that need `onPrompt`/`onAuth` reject a bare controller at runtime. */
 	readonly login?: (callbacks: OAuthController) => Promise<OAuthCredentials | string>;
