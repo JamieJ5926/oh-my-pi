@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { embed } from "@oh-my-pi/pi-ai/embeddings";
 import { resolveOpenAIRequestSetup } from "@oh-my-pi/pi-ai/providers/openai-shared";
 import { getProviderDefinition } from "@oh-my-pi/pi-ai/registry";
 import type { OAuthController } from "@oh-my-pi/pi-ai/oauth/types";
@@ -83,6 +84,23 @@ test("vLLM prepareRequest leaves a raw JSON key verbatim", async () => {
 	);
 	expect(setup.headers.Authorization).toBe(`Bearer ${raw}`);
 	expect(prepareModelDiscovery({ apiKey: raw, baseUrl: defaultUrl }).apiKey).toBe(raw);
+});
+
+test("vLLM embeddings send the saved login's key only to its endpoint", async () => {
+	const { credential } = await login([remoteUrl, "vllm-secret"]);
+	const sent: { url: string; authorization: string | null }[] = [];
+	await embed(
+		buildModel({ ...model, api: "openai-embeddings", compat: undefined }),
+		{ input: "hello", encodingFormat: "float" },
+		{
+			apiKey: credential,
+			fetch: async (input, init) => {
+				sent.push({ url: String(input), authorization: new Headers(init?.headers).get("Authorization") });
+				return Response.json({ model: model.id, data: [{ index: 0, embedding: [1] }] });
+			},
+		},
+	);
+	expect(sent).toEqual([{ url: `${remoteUrl}/embeddings`, authorization: "Bearer vllm-secret" }]);
 });
 
 test("bare vllm-local is keyless and sends no discovery bearer", async () => {

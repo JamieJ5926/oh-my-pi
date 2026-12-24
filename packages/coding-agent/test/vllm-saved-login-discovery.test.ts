@@ -107,7 +107,7 @@ describe("saved vLLM logins stay bound to their own endpoint", () => {
 		}
 	});
 
-	test("logins on the same host rotate until the third key is accepted", async () => {
+	test("a key rotated away from on one host stays blocked on the next discovery", async () => {
 		await configureVllmDiscovery();
 		for (const key of ["key-1", "key-2", "key-3"]) await login("http://shared.test/v1", key);
 		expect(storedVllmRows()).toBe(3);
@@ -125,6 +125,13 @@ describe("saved vLLM logins stay bound to their own endpoint", () => {
 			expect(["Bearer key-1", "Bearer key-2", "Bearer key-3"]).toContain(auth!);
 		}
 		expect(registry.find("vllm", "shared-model")?.baseUrl).toBe("http://shared.test/v1");
+
+		// The second rejected key is the one the retry policy rotates away from.
+		const rotatedAway = bearers[1];
+		sent.length = 0;
+		for (let i = 0; i < 3; i++) await registry.refreshDiscoverableProviders(["vllm"], "online");
+		expect(sent.length).toBeGreaterThan(0);
+		expect(sent.map(request => request.auth)).not.toContain(rotatedAway);
 	});
 
 	test("configured Bedrock Mantle discovery sends the stored key to the configured baseUrl", async () => {
@@ -170,8 +177,10 @@ describe("saved vLLM logins stay bound to their own endpoint", () => {
 			sent.length = 0;
 			const current = registry ?? createRegistry(fetch);
 			await current.refreshDiscoverableProviders(["amazon-bedrock"], "online");
-			expect(sent.length).toBeGreaterThan(0);
-			for (const { url, auth } of sent) {
+			// The shared models.dev catalog is fetched too and is not under test.
+			const controlPlane = sent.filter(({ url }) => new URL(url).host.endsWith(".amazonaws.com"));
+			expect(controlPlane.length).toBeGreaterThan(0);
+			for (const { url, auth } of controlPlane) {
 				expect(new URL(url).host).toBe("bedrock.us-east-1.amazonaws.com");
 				expect(auth).toBe("Bearer bedrock-key");
 			}
@@ -180,11 +189,15 @@ describe("saved vLLM logins stay bound to their own endpoint", () => {
 	});
 
 	test("after a re-login to another endpoint, a cached load drops the old endpoint's models", async () => {
+		await configureVllmDiscovery();
 		const { fetch } = recording(({ url }) => roster(url.includes("old.test") ? "old-model" : "new-model"));
 		await login("http://old.test/v1", "key");
 		const before = createRegistry(fetch);
 		await before.refreshDiscoverableProviders(["vllm"], "online");
 		expect(before.find("vllm", "old-model")).toBeDefined();
+		const sameEndpoint = createRegistry(fetch);
+		await sameEndpoint.refreshDiscoverableProviders(["vllm"], "offline");
+		expect(sameEndpoint.find("vllm", "old-model")).toBeDefined();
 
 		await login("http://new.test/v1", "key");
 		expect(storedVllmRows()).toBe(1);
