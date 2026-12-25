@@ -4,6 +4,7 @@ import { submitInteractiveInput } from "@oh-my-pi/pi-coding-agent/main";
 import { setRunStatus } from "@oh-my-pi/pi-coding-agent/utils/run-status";
 import * as titleGenerator from "@oh-my-pi/pi-coding-agent/utils/title-generator";
 import { useModeHarness } from "../helpers/tcodingagen19";
+import { captureTerminalWrites, disableStartupChrome } from "../helpers/Ucodingagen27";
 
 describe("run status of an accepted prompt", () => {
 	const harness = useModeHarness({ terminal: { columns: 120, rows: 32 } });
@@ -48,5 +49,32 @@ describe("run status of an accepted prompt", () => {
 		const title = titleStates();
 		await submitInteractiveInput(mode, session, mode.startPendingSubmission({ text: "fix the build" }));
 		expect(title.mock.calls.map(([state]) => state)).toEqual(["working", "working", "idle"]);
+	});
+});
+
+describe("OSC 7501 probe under a multiplexer", () => {
+	const harness = useModeHarness({ terminal: { columns: 120, rows: 32 } });
+	const MUX_KEYS = ["CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "TMUX", "ZELLIJ"] as const;
+
+	it.each([
+		{ host: "cmux", env: { CMUX_WORKSPACE_ID: "w1", CMUX_SURFACE_ID: "s1" }, probed: true },
+		{ host: "tmux inside cmux", env: { CMUX_WORKSPACE_ID: "w1", TMUX: "/tmp/tmux.sock,42,0" }, probed: false },
+	])("asks $host for OSC 7501 support: $probed", async ({ env, probed }) => {
+		const saved = MUX_KEYS.map(key => [key, Bun.env[key]] as const);
+		for (const key of MUX_KEYS) delete Bun.env[key];
+		Object.assign(Bun.env, env);
+		const capture = captureTerminalWrites();
+		try {
+			disableStartupChrome(harness.mode.settings);
+			await harness.mode.init({ suppressWelcomeIntro: true });
+			const queried = harness.term.memory.output.join("").includes("\x1b]7501;?\x1b\\");
+			expect(queried).toBe(probed);
+		} finally {
+			capture.restore();
+			for (const [key, value] of saved) {
+				if (value === undefined) delete Bun.env[key];
+				else Bun.env[key] = value;
+			}
+		}
 	});
 });

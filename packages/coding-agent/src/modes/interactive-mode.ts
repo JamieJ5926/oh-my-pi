@@ -488,7 +488,7 @@ import {
 	untrack,
 } from "@oh-my-pi/pi-tui";
 
-import { insideMultiplexer } from "@oh-my-pi/pi-tui/driver/mux/detect";
+import { classifyMultiplexer, insideMultiplexer } from "@oh-my-pi/pi-tui/driver/mux/detect";
 import { setLinkSchemes } from "@oh-my-pi/pi-tui/term/painters/md";
 import { setMarkdownLook } from "@oh-my-pi/pi-tui/text/markdown/look";
 import { KeybindingsManager } from "../config/keybindings/keybindings";
@@ -2380,10 +2380,13 @@ export class InteractiveMode implements InteractiveModeContext {
 		this.#probeProgramStatus();
 	}
 
-	/** Ask whether the terminal keeps OSC 7501 program-status records; multiplexer panes are not asked (they leak replies). */
+	/** Ask whether the terminal keeps OSC 7501 program-status records; multiplexer panes are not asked (they leak replies), except cmux, which answers in its own pane. */
 	#probeProgramStatus(): void {
 		const driver = this.shell.host?.driver;
-		if (!driver || insideMultiplexer(Bun.env)) return;
+		// cmux answers OSC 7501 in its own pane and drops working/blocked records on a shell prompt
+		// mark, so it gets the probe; every other multiplexer pane is still skipped (tmux is checked
+		// first, so a TMUX session inside cmux stays skipped).
+		if (!driver || (insideMultiplexer(Bun.env) && classifyMultiplexer(Bun.env) !== "cmux")) return;
 		const stop = this.interceptInput(event => {
 			if (event.type !== "osc" || !event.raw.startsWith("\x1b]7501;")) return false;
 			stop();
