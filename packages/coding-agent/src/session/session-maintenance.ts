@@ -5777,7 +5777,8 @@ export class SessionMaintenance {
 	 * replaced branch region exceeds the fixed summary wrapper overhead or
 	 * already carries a previous summary — the local branch projection
 	 * (`#projectCurrentBranchContextTokens`). Without a cut preparation (smolscan)
-	 * the projection must be strictly below that local branch projection.
+	 * the projection must be strictly below the larger of that local branch projection
+	 * and the trigger baseline.
 	 */
 	#compactionReducesContext(
 		preparation: CompactionPreparation | undefined,
@@ -5788,7 +5789,7 @@ export class SessionMaintenance {
 		effectiveTokensBefore: number,
 		method?: CompactionMethod,
 	): boolean {
-		if (!preparation) return projectedAfter < branchBefore;
+		if (!preparation) return projectedAfter < Math.max(branchBefore, effectiveTokensBefore);
 		const nonMessageTokens = computeNonMessageTokens(
 			this.#host.nonMessageTokenSource(),
 			this.#tokenizer,
@@ -8570,11 +8571,14 @@ export class SessionMaintenance {
 	/**
 	 * Restate a smolscan result's `tokensBefore` as whole projected context, the
 	 * domain of `tokensAfter`; `undefined` when committing it would not shrink the context.
+	 * A result handed back earlier in the pass was measured then and commits as it stands:
+	 * the rescue that follows its commit is what frees the rest.
 	 */
 	#measureSmolscan(
 		result: CompactionResult,
 		branchEntries: SessionEntry[],
 		liveTokensBefore?: number,
+		handedBack = false,
 	): { result: CompactionResult; projectedAfter: number } | undefined {
 		const branchTokensBefore = this.#projectCurrentBranchContextTokens(branchEntries);
 		const tokensBefore = Math.max(branchTokensBefore, liveTokensBefore ?? 0);
@@ -8589,6 +8593,7 @@ export class SessionMaintenance {
 			followingMessage: this.#host.evalStateContextMessage(),
 		});
 		if (
+			!handedBack &&
 			!this.#compactionReducesContext(
 				undefined,
 				branchEntries,
@@ -8608,7 +8613,7 @@ export class SessionMaintenance {
 			});
 			return undefined;
 		}
-		return { result: { ...result, tokensBefore }, projectedAfter };
+		return { result: handedBack ? result : { ...result, tokensBefore }, projectedAfter };
 	}
 
 	async #runAutoSmolscan(
@@ -8661,7 +8666,7 @@ export class SessionMaintenance {
 				);
 				return "fallback";
 			}
-			const measurement = this.#measureSmolscan(result, branchEntries, liveTokensBefore);
+			const measurement = this.#measureSmolscan(result, branchEntries, liveTokensBefore, held !== undefined);
 			if (!measurement) {
 				const noReductionMessage = laterUsable
 					? "smolscan compaction would not reduce context; trying the next preferred compaction method."
