@@ -269,7 +269,8 @@ export class ChangeJournal {
 	 * Replay `records` (one path's changes, oldest first) into the content around each write.
 	 *
 	 * `settled` is the path's content at HEAD. The writes up to the last one that left that content
-	 * are committed, so the replay starts there instead of rebuilding them: that write comes back
+	 * are committed. The replay still runs through them, because a later record may start from content
+	 * they left, and the result begins at that write, which comes back
 	 * with the content it left on both sides, marked {@link RecordedWrite.settled}, followed by the
 	 * writes after it. Records are matched by the hash of the content as written: HEAD's text, else
 	 * that text with CRLF line endings, as `core.autocrlf` or `eol=crlf` checks it out. A path whose
@@ -286,23 +287,26 @@ export class ChangeJournal {
 		let tipSum: string | undefined;
 		// Contents replayed records left, by sum: another writer's record may start from an older one.
 		const results = new Map<string, string | null>();
-		let start = 0;
+		// The write that left `settled`, -1 when none did. The records before it are still replayed: a later
+		// record may start from content they left, and the result then begins at that write.
+		let last = -1;
+		let settledText: string | null = null;
 		if (settled !== undefined) {
-			let text = settled;
-			let last = lastWriteLeaving(records, text);
-			if (last === -1 && text?.includes("\n") && !text.includes("\r\n")) {
-				text = text.replaceAll("\n", "\r\n");
-				last = lastWriteLeaving(records, text);
-			}
-			if (last !== -1) {
-				tip = { lines: toLines(text), text };
-				tipSum = records[last].sum;
-				if (tipSum !== undefined) results.set(tipSum, text);
-				writes = [{ agent: records[last].agent, before: text, after: text, settled: true }];
-				start = last + 1;
+			settledText = settled;
+			last = lastWriteLeaving(records, settledText);
+			if (last === -1 && settledText?.includes("\n") && !settledText.includes("\r\n")) {
+				settledText = settledText.replaceAll("\n", "\r\n");
+				last = lastWriteLeaving(records, settledText);
 			}
 		}
-		for (const record of records.slice(start)) {
+		for (const [index, record] of records.entries()) {
+			if (index === last) {
+				tip = { lines: toLines(settledText), text: settledText };
+				tipSum = record.sum;
+				if (tipSum !== undefined) results.set(tipSum, settledText);
+				writes = [{ agent: record.agent, before: settledText, after: settledText, settled: true }];
+				continue;
+			}
 			const before = await this.#contentBefore(record, tip, tipSum, results);
 			const edit = record.edit === undefined ? undefined : await this.#loadDelta(record.edit);
 			const lines = before && edit && applyDelta(before.lines, edit);
