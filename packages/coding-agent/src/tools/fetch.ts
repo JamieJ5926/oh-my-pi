@@ -37,7 +37,7 @@ import { isVideoPath } from "../utils/video-preview";
 import { MEDIA_EXTENSION_BY_MIME } from "../utils/media-mime";
 import { CONVERTIBLE_EXTENSIONS } from "../utils/markit";
 import { configuredFirecrawlBaseUrl, findFirecrawlApiKey } from "../web/firecrawl";
-import { findParallelApiKey } from "../web/parallel";
+import { configuredParallelBaseUrl, findParallelApiKey } from "../web/parallel";
 import { type ReadOutput, readUrl } from "../web/read";
 import { decodeBody } from "../web/response-body";
 import type { RenderResult } from "../web/scrapers/types";
@@ -276,7 +276,8 @@ async function remoteReaderOptions(settings: Settings) {
 		findFirecrawlApiKey(storage),
 		findCredential(storage, getEnvApiKey("jina"), "jina"),
 	]);
-	if (parallelKey) remote.push({ kind: "parallel", apiKey: parallelKey });
+	if (parallelKey)
+		remote.push({ kind: "parallel", apiKey: parallelKey, baseUrl: configuredParallelBaseUrl(settings) });
 	if (firecrawlKey) remote.push({ kind: "firecrawl", apiKey: firecrawlKey, baseUrl: configuredFirecrawlBaseUrl() });
 	const jinaKey = jinaCredential?.trim() || undefined;
 	if (jinaKey || cfgProvidersWebKeyless.get(settings)) remote.push({ kind: "jina", apiKey: jinaKey });
