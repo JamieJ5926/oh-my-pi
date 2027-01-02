@@ -4097,7 +4097,13 @@ export class ModelRegistry {
 				const requestConfig = { ...providerConfig, headers: resolvedHeaders };
 				const models = this.#applyProviderModelOverrides(
 					providerId,
-					await discoverModelsByProviderType(requestConfig, this.#discoveryContext(providerId)),
+					// A saved vLLM login is `{token, baseUrl}` for its own server: a models.yml URL must never receive it.
+					await discoverModelsByProviderType(
+						requestConfig,
+						providerId === "vllm"
+							? this.#nonResolvingDiscoveryContext(providerId)
+							: this.#discoveryContext(providerId),
+					),
 				);
 				this.#lastDiscoveryWarnings.delete(providerId);
 				return models.map(toModelSpec);
