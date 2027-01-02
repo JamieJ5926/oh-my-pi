@@ -5,6 +5,7 @@
 ### Fixed
 
 - vLLM login asks for the endpoint URL and stores it with the key, so requests and model discovery use the configured server. An empty key stores the no-auth marker, which is never sent as a bearer token.
+- DeepSeek requests near the context limit no longer fail with a 400: output fitting now reserves the 400-token completion surcharge DeepSeek adds to `max_tokens` ([#24912](https://github.com/can1357/oh-my-pi/pull/24912) by [@joevin-xu](https://github.com/joevin-xu)).
 
 ## [19.9.1] - 2026-12-30
 
