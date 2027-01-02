@@ -113,8 +113,8 @@ import { buildResumeArgv } from "../../utils/program-resume";
 import { resumeCommand } from "../../utils/resume-command";
 import { setSessionTerminalTitle } from "../../utils/title-generator";
 import {
-	bindExhaustedUsageWindows,
 	collapseSharedUsageReports,
+	displayUsageReports,
 	formatAllowance,
 	formatLimitTitle,
 	formatModelShares,
@@ -2868,7 +2868,7 @@ export function renderUsageReports(
 	usageModelSelectors: readonly string[] = [],
 	unavailableAccounts: readonly UnavailableUsageAccount[] = [],
 ): string {
-	const displayReports = bindExhaustedUsageWindows(collapseSharedUsageReports(reports));
+	const displayReports = displayUsageReports(reports);
 	const lines: string[] = [];
 	const latestFetchedAt = Math.max(0, ...reports.map(report => report.fetchedAt ?? 0));
 	const headerSuffix = latestFetchedAt ? ` (${formatDuration(nowMs - latestFetchedAt)} ago)` : "";

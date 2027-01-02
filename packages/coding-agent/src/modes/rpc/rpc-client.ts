@@ -26,6 +26,7 @@ import type { ForgeItemFilter, ForgeItemList } from "../../tools/forge-items";
 import { MAX_RPC_FRAME_BYTES, MAX_RPC_REASSEMBLED_BYTES, RpcFrameDecoder, type RpcProtocolVersion } from "./rpc-frame";
 import type { RpcGoalOp, RpcGoalResult } from "./rpc-goal";
 import type { RpcModelPickerResult } from "./rpc-model-picker";
+import type { RpcUsageReport } from "./rpc-usage";
 import {
 	DEFAULT_RPC_MESSAGE_PAGE_LIMIT,
 	RPC_MESSAGES_PAGE_BUSY_ERROR,
@@ -1283,6 +1284,15 @@ export class RpcClient {
 	async getContextBreakdown(): Promise<ContextCategoryBreakdown> {
 		const response = await this.#send({ type: "get_context_breakdown" });
 		return this.#getData(response);
+	}
+
+	/**
+	 * Provider usage reports of every account, as `/usage` shows them; empty when no provider reports limits.
+	 * Never spends a saved reset.
+	 */
+	async getUsageReports(): Promise<RpcUsageReport[]> {
+		const response = await this.#send({ type: "get_usage_reports" }, 75_000);
+		return this.#getData<{ reports: RpcUsageReport[] }>(response).reports;
 	}
 
 	/**
