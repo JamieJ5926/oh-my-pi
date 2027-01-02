@@ -147,6 +147,11 @@ _ADVISOR_STATUS_VALUES: Final[frozenset[str]] = frozenset({"running", "paused", 
 _decode_advisor_status = cast("Decoder[AdvisorStatus]", literal(_ADVISOR_STATUS_VALUES))
 
 
+UsageStatus: TypeAlias = Literal["ok", "warning", "exhausted", "unknown"]
+_USAGE_STATUS_VALUES: Final[frozenset[str]] = frozenset({"ok", "warning", "exhausted", "unknown"})
+_decode_usage_status = cast("Decoder[UsageStatus]", literal(_USAGE_STATUS_VALUES))
+
+
 ForgeItemFilter: TypeAlias = Literal["open", "all"]
 _FORGE_ITEM_FILTER_VALUES: Final[frozenset[str]] = frozenset({"open", "all"})
 _decode_forge_item_filter = cast("Decoder[ForgeItemFilter]", literal(_FORGE_ITEM_FILTER_VALUES))
@@ -1097,6 +1102,66 @@ class SessionStats:
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
+class UsageWindow:
+    """Time window of a usage limit."""
+    id: str
+    """Stable identifier, such as `5h` or `7d`."""
+    label: str
+    """Display name, such as `5 Hour`."""
+    duration_ms: float | None = None
+    resets_at: float | None = None
+    """Reset time in epoch milliseconds."""
+    reset_label: str | None = None
+    """Verb for the reset countdown; default `resets`."""
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class UsageAmount:
+    """How much of a limit is used; providers fill in what they report."""
+    unit: str
+    """Unit of the absolute amounts, such as `percent`, `tokens` or `usd`."""
+    used: float | None = None
+    limit: float | None = None
+    remaining: float | None = None
+    used_fraction: float | None = None
+    """0 to 1; above 1 is overage."""
+    remaining_fraction: float | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class UsageLimit:
+    """One limit of an account, for a single window or quota."""
+    id: str
+    label: str
+    amount: UsageAmount
+    window: UsageWindow | None = None
+    status: UsageStatus | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class UsageAccount:
+    """What names an account; providers fill in what they report."""
+    credential_id: int | None = None
+    """Id of the stored credential; tells apart accounts that report nothing else."""
+    email: str | None = None
+    account_id: str | None = None
+    org_name: str | None = None
+    plan: str | None = None
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
+class UsageReport:
+    """Usage limits of one account."""
+    provider: str
+    active: bool
+    """Whether this is the stored account the session last picked for the provider; false for every account until it has picked one."""
+    fetched_at: float
+    """Epoch milliseconds."""
+    account: UsageAccount
+    limits: tuple[UsageLimit, ...]
+
+
+@dataclass(slots=True, frozen=True, kw_only=True)
 class ForgeItem:
     """One issue, pull request or merge request."""
     kind: ForgeItemKind
@@ -1222,6 +1287,8 @@ class SubagentSnapshot:
     compaction_boundaries: CompactionBoundaries | None = None
     """Latest positions from the subagent's progress frames; absent until its session reports."""
     parent_tool_call_id: str | None = None
+    created_at: int | None = None
+    """Original agent creation time in Unix milliseconds, shared by all turns."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -1692,6 +1759,8 @@ class SubagentLifecyclePayload:
     parent_tool_call_id: str | None = None
     detached: bool | None = None
     """The subagent runs as a detached background job."""
+    created_at: int | None = None
+    """Original agent creation time in Unix milliseconds, shared by all turns."""
 
 
 @dataclass(slots=True, frozen=True, kw_only=True)
@@ -2854,6 +2923,62 @@ def parse_session_stats(value: object, path: str = "SessionStats") -> SessionSta
     )
 
 
+def parse_usage_window(value: object, path: str = "UsageWindow") -> UsageWindow:
+    payload = expect_object(value, path)
+    return UsageWindow(
+        id=required(payload, "id", decode_str, path),
+        label=required(payload, "label", decode_str, path),
+        duration_ms=optional(payload, "durationMs", decode_float, path),
+        resets_at=optional(payload, "resetsAt", decode_float, path),
+        reset_label=optional(payload, "resetLabel", decode_str, path),
+    )
+
+
+def parse_usage_amount(value: object, path: str = "UsageAmount") -> UsageAmount:
+    payload = expect_object(value, path)
+    return UsageAmount(
+        unit=required(payload, "unit", decode_str, path),
+        used=optional(payload, "used", decode_float, path),
+        limit=optional(payload, "limit", decode_float, path),
+        remaining=optional(payload, "remaining", decode_float, path),
+        used_fraction=optional(payload, "usedFraction", decode_float, path),
+        remaining_fraction=optional(payload, "remainingFraction", decode_float, path),
+    )
+
+
+def parse_usage_limit(value: object, path: str = "UsageLimit") -> UsageLimit:
+    payload = expect_object(value, path)
+    return UsageLimit(
+        id=required(payload, "id", decode_str, path),
+        label=required(payload, "label", decode_str, path),
+        amount=required(payload, "amount", parse_usage_amount, path),
+        window=optional(payload, "window", parse_usage_window, path),
+        status=optional(payload, "status", _decode_usage_status, path),
+    )
+
+
+def parse_usage_account(value: object, path: str = "UsageAccount") -> UsageAccount:
+    payload = expect_object(value, path)
+    return UsageAccount(
+        credential_id=optional(payload, "credentialId", decode_int, path),
+        email=optional(payload, "email", decode_str, path),
+        account_id=optional(payload, "accountId", decode_str, path),
+        org_name=optional(payload, "orgName", decode_str, path),
+        plan=optional(payload, "plan", decode_str, path),
+    )
+
+
+def parse_usage_report(value: object, path: str = "UsageReport") -> UsageReport:
+    payload = expect_object(value, path)
+    return UsageReport(
+        provider=required(payload, "provider", decode_str, path),
+        active=required(payload, "active", decode_bool, path),
+        fetched_at=required(payload, "fetchedAt", decode_float, path),
+        account=required(payload, "account", parse_usage_account, path),
+        limits=required(payload, "limits", array(parse_usage_limit), path),
+    )
+
+
 def parse_forge_item(value: object, path: str = "ForgeItem") -> ForgeItem:
     payload = expect_object(value, path)
     return ForgeItem(
@@ -2979,6 +3104,7 @@ def parse_subagent_snapshot(value: object, path: str = "SubagentSnapshot") -> Su
         progress=optional(payload, "progress", decode_json_object, path),
         compaction_boundaries=optional(payload, "compactionBoundaries", nullable(parse_compaction_boundaries), path),
         parent_tool_call_id=optional(payload, "parentToolCallId", decode_str, path),
+        created_at=optional(payload, "createdAt", decode_int, path),
     )
 
 
@@ -3499,6 +3625,7 @@ def parse_subagent_lifecycle_payload(value: object, path: str = "SubagentLifecyc
         session_file=optional(payload, "sessionFile", decode_str, path),
         parent_tool_call_id=optional(payload, "parentToolCallId", decode_str, path),
         detached=optional(payload, "detached", decode_bool, path),
+        created_at=optional(payload, "createdAt", decode_int, path),
     )
 
 
@@ -4480,6 +4607,11 @@ class WireClient:
         params: dict[str, object] = {}
         return parse_context_category_breakdown(self._command("get_context_breakdown", params), "get_context_breakdown")
 
+    def get_usage_reports(self) -> tuple[UsageReport, ...]:
+        """Provider usage limits of every account, as `/usage` shows them; empty when no provider reports any. Answers from omp's usage cache while `usage.refreshInterval` polls, and asks the providers each time when it is `off`, so request it when it is shown. Runs in the background and never spends a saved reset."""
+        params: dict[str, object] = {}
+        return required(expect_object(self._command("get_usage_reports", params, timeout=75), "get_usage_reports"), "reports", array(parse_usage_report), "get_usage_reports")
+
     def get_forge_items(self, *, query: str | None = None, state: ForgeItemFilter | None = None, limit: int | None = None) -> ForgeItemList:
         """Issues and pull (or merge) requests of the session's repository, listed live through `gh` or `glab`. Fails with code `no_repository`, `cli_missing` or `signed_out` when there is nothing to list from. Runs in the background and records nothing in the session."""
         params: dict[str, object] = {}
@@ -5147,10 +5279,16 @@ __all__ = [
     "TurnEndEvent",
     "TurnStartEvent",
     "Usage",
+    "UsageAccount",
+    "UsageAmount",
     "UsageCost",
+    "UsageLimit",
     "UsageLimitLowPriority",
     "UsageLimitState",
     "UsageLimitWrapUp",
+    "UsageReport",
+    "UsageStatus",
+    "UsageWindow",
     "UserContent",
     "UserMessage",
     "WidgetPlacement",
@@ -5350,10 +5488,15 @@ __all__ = [
     "parse_turn_end_event",
     "parse_turn_start_event",
     "parse_usage",
+    "parse_usage_account",
+    "parse_usage_amount",
     "parse_usage_cost",
+    "parse_usage_limit",
     "parse_usage_limit_low_priority",
     "parse_usage_limit_state",
     "parse_usage_limit_wrap_up",
+    "parse_usage_report",
+    "parse_usage_window",
     "parse_user_content",
     "parse_user_message",
 ]
