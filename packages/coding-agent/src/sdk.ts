@@ -5389,6 +5389,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			parentSessionKey: options.parentSessionKey,
 			ownerKey: options.ownerKey,
 			history: options.rootSessionId === undefined ? undefined : { rootSessionId: options.rootSessionId },
+			// A subagent keeps its creation time when a restarted host recovers it from the transcript.
+			createdAt: agentKind === "sub" ? sessionManager.createdAt : undefined,
 			session: null,
 			sessionFile: sessionManager.getSessionFile() ?? null,
 			// Storage cannot cross threads: only a custom backend's session is pinned to the registry's thread.
@@ -7283,7 +7285,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			}
 		}
 
-		// Broker-shared language servers (see lsp/mux/protocol.ts). The mode is
+		// Daemon-shared language servers (see lsp/mux/protocol.ts). The mode is
 		// process state read on every client cold start, so only a session that binds
 		// process state holds it, until disposed. A subagent or helper session (usually
 		// enableLsp=false) must not switch the parent's later cold starts to private

@@ -331,6 +331,13 @@ export const rpcCommands: readonly RpcCommandSpec[] = [
 		result: "ContextCategoryBreakdown",
 	},
 	{
+		name: "get_usage_reports",
+		doc: "Provider usage limits of every account, as `/usage` shows them; empty when no provider reports any. Answers from omp's usage cache while `usage.refreshInterval` polls, and asks the providers each time when it is `off`, so request it when it is shown. Runs in the background and never spends a saved reset.",
+		result: { reports: "UsageReport[]" },
+		unwrap: "reports",
+		timeoutMs: 75_000,
+	},
+	{
 		name: "get_forge_items",
 		doc: "Issues and pull (or merge) requests of the session's repository, listed live through `gh` or `glab`. Fails with code `no_repository`, `cli_missing` or `signed_out` when there is nothing to list from. Runs in the background and records nothing in the session.",
 		params: {
