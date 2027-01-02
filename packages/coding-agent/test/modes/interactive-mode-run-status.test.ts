@@ -54,7 +54,22 @@ describe("run status of an accepted prompt", () => {
 
 describe("OSC 7501 probe under a multiplexer", () => {
 	const harness = useModeHarness({ terminal: { columns: 120, rows: 32 } });
-	const MUX_KEYS = ["CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID", "TMUX", "ZELLIJ"] as const;
+	const MUX_KEYS = [
+		"HERDR_ENV",
+		"HERDR_PANE_ID",
+		"HERDR_TAB_ID",
+		"HERDR_WORKSPACE_ID",
+		"TMUX",
+		"STY",
+		"ZELLIJ",
+		"CMUX_WORKSPACE_ID",
+		"CMUX_SURFACE_ID",
+		"CMUX_REMOTE_TRANSPORT",
+		"WMUX",
+		"WMUX_SURFACE_ID",
+		"ORCA_PANE_KEY",
+		"ORCA_WORKTREE_ID",
+	] as const;
 
 	it.each([
 		{ host: "cmux", env: { CMUX_WORKSPACE_ID: "w1", CMUX_SURFACE_ID: "s1" }, probed: true },
