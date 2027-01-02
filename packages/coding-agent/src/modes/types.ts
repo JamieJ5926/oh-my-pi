@@ -27,6 +27,7 @@ import type {
 } from "../extensibility/extensions";
 import type { BtwHistoryTurn } from "../session/btw-history-model";
 import type {
+	CanStartTurnOptions,
 	CompactOptions,
 	ExtensionLiveSession,
 	ExtensionLiveStartOptions,
@@ -526,6 +527,8 @@ export interface InteractiveModeContext {
 	showEditorAreaDialog(factory: () => JSXNode, options?: OverlayOptions): OverlayHandle;
 	/** Whether a dialog holds the composer's place. */
 	editorAreaDialogOpen(): boolean;
+	/** Backs `ctx.canStartTurn`: the session's own conditions plus the composer, dialogs and scheduled turns. */
+	canStartTurn(options?: CanStartTurnOptions): boolean;
 	/** Show a pin change already written to the pins file; supersedes any in-flight pins-file reload. */
 	applySessionPin(sessionId: string, pinned: boolean): void;
 	syncComposerShape(): void;

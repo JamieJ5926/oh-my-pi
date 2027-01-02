@@ -1872,8 +1872,7 @@ describe("DeepSeek special tokens in outgoing text", () => {
 		expect(wire).not.toContain("｜DSML｜");
 		expect(wire).toContain("plan <\u200b｜deepseek_image｜>");
 		expect(wire).toContain("quote <\u200b｜deepseek_image｜>");
-		// ASCII-pipe spellings are common in ordinary text and stay.
-		expect(wire).toContain("<|im_start|>");
+		expect(wire).toContain("<\u200b|im_start|>");
 	});
 
 	it("leaves the marker intact for non-DeepSeek models", () => {
