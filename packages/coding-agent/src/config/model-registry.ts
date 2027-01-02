@@ -4012,6 +4012,12 @@ export class ModelRegistry {
 		return configMtime !== null && cacheUpdatedAt < Math.floor(configMtime);
 	}
 
+	/** A YAML key the vLLM entry pins itself; the no-auth marker and a saved login do not count. */
+	#hasOwnVllmDiscoveryKey(providerId: string): boolean {
+		const apiKey = this.#providerOverrides.get(providerId)?.apiKey;
+		return isDiscoveryBearerApiKey(apiKey) && !getProviderDefinition("vllm")?.isKeylessApiKey?.(apiKey);
+	}
+
 	async #discoverProviderModels(
 		providerConfig: DiscoveryProviderConfig,
 		strategy: ModelRefreshStrategy,
@@ -4097,10 +4103,10 @@ export class ModelRegistry {
 				const requestConfig = { ...providerConfig, headers: resolvedHeaders };
 				const models = this.#applyProviderModelOverrides(
 					providerId,
-					// A saved vLLM login is `{token, baseUrl}` for its own server: a models.yml URL must never receive it.
+					// A saved vLLM login is `{token, baseUrl}` for its own server: a models.yml URL without its own key must never receive it.
 					await discoverModelsByProviderType(
 						requestConfig,
-						providerId === "vllm"
+						providerId === "vllm" && !this.#hasOwnVllmDiscoveryKey(providerId)
 							? this.#nonResolvingDiscoveryContext(providerId)
 							: this.#discoveryContext(providerId),
 					),
