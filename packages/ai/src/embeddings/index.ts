@@ -1,6 +1,5 @@
 import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
 import * as AIError from "../error";
-import { getProviderDefinition } from "../registry";
 import { embedOpenAI, type EmbeddingOptions } from "./openai-embeddings";
 import type { EmbeddingRequest, EmbeddingResult } from "./types";
 
@@ -13,16 +12,6 @@ export function embed(
 	request: EmbeddingRequest,
 	options: EmbeddingOptions,
 ): Promise<EmbeddingResult> {
-	if (model.api === "openai-embeddings") {
-		const { apiKey } = options;
-		const prepared =
-			typeof apiKey === "string"
-				? getProviderDefinition(model.provider)?.prepareRequest?.(model, { apiKey })
-				: undefined;
-		return embedOpenAI(prepared?.model ?? model, request, {
-			...options,
-			apiKey: prepared?.options.apiKey ?? apiKey,
-		});
-	}
+	if (model.api === "openai-embeddings") return embedOpenAI(model, request, options);
 	throw new AIError.ConfigurationError(`Unsupported embeddings API: ${model.api}`);
 }

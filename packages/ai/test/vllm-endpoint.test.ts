@@ -85,7 +85,7 @@ test("vLLM prepareRequest leaves a raw JSON key verbatim", async () => {
 	expect(prepareModelDiscovery({ apiKey: raw, baseUrl: defaultUrl }).apiKey).toBe(raw);
 });
 
-async function embedWithStoredLogin(stored: string) {
+async function embedWithStoredLogin(apiKey: string | (() => string)) {
 	const seen: { url: string; authorization: string | null }[] = [];
 	const fetchStub = (async (input: string | URL | Request, init?: RequestInit) => {
 		seen.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
@@ -96,12 +96,18 @@ async function embedWithStoredLogin(stored: string) {
 			usage: { prompt_tokens: 1, total_tokens: 1 },
 		});
 	}) as typeof fetch;
-	await embed(embeddingModel, { input: "hello", encodingFormat: "float" }, { apiKey: stored, fetch: fetchStub });
+	await embed(embeddingModel, { input: "hello", encodingFormat: "float" }, { apiKey, fetch: fetchStub });
 	return seen;
 }
 
 test("vLLM embeddings send the saved login key to the saved endpoint, not the raw JSON", async () => {
 	const seen = await embedWithStoredLogin(JSON.stringify({ token: "key-E", baseUrl: remoteUrl }));
+	expect(seen).toEqual([{ url: `${remoteUrl}/embeddings`, authorization: "Bearer key-E" }]);
+});
+
+test("vLLM embeddings with a resolver key decode the saved login the same way", async () => {
+	const stored = JSON.stringify({ token: "key-E", baseUrl: remoteUrl });
+	const seen = await embedWithStoredLogin(() => stored);
 	expect(seen).toEqual([{ url: `${remoteUrl}/embeddings`, authorization: "Bearer key-E" }]);
 });
 

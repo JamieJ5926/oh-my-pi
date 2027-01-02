@@ -3,6 +3,7 @@ import type { Api, FetchImpl, Model, Usage } from "@oh-my-pi/pi-catalog/types";
 import { type } from "@oh-my-pi/omptype";
 import { type ApiKey, NO_AUTH_SENTINEL, withAuth } from "../auth-retry";
 import * as AIError from "../error";
+import { getProviderDefinition } from "../registry";
 import { readOpenAIErrorEnvelope } from "../utils/openai-http";
 import type { EmbeddingRequest, EmbeddingResult } from "./types";
 
@@ -99,8 +100,12 @@ export async function embedOpenAI(
 	};
 	const response = await withAuth(
 		options.apiKey,
-		async key => {
-			const attempt = await fetchImpl(`${model.baseUrl.replace(/\/+$/, "")}/embeddings`, {
+		async resolved => {
+			// A saved login stores {token, baseUrl} as JSON; the provider decodes it for the stored endpoint and key.
+			const prepared = getProviderDefinition(model.provider)?.prepareEmbeddingRequest?.(model, { apiKey: resolved });
+			const key = prepared?.options.apiKey ?? resolved;
+			const endpoint = prepared?.model ?? model;
+			const attempt = await fetchImpl(`${endpoint.baseUrl.replace(/\/+$/, "")}/embeddings`, {
 				method: "POST",
 				headers: {
 					...(key !== NO_AUTH_SENTINEL && { Authorization: `Bearer ${key}` }),
