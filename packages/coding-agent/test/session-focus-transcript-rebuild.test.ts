@@ -222,6 +222,7 @@ function makeSession(
 			getSessionId: () => "fixture",
 			bodyRevision: 0,
 			getConversationTip: () => undefined,
+			onPersistenceError: () => () => {},
 		},
 	};
 
