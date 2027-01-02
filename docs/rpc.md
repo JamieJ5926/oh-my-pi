@@ -269,6 +269,7 @@ correlate it via `id`. Ordering across concurrent commands is not guaranteed
 
 - `{ id?, type: "get_session_stats" }`
 - `{ id?, type: "get_context_breakdown" }` → `data: { contextWindow, usedTokens, autoCompactBufferTokens, freeTokens, thresholdTokens?, categories: { id, label, tokens }[] }`: what fills the context window, by the categories of the `/context` panel in display order. Category estimates are scaled to add up to `usedTokens`. `thresholdTokens` is the configured compaction threshold, absent when compaction is off; `compactionBoundaries` in `get_state` says whether a compaction would run. Counts every message, so request it when you show it instead of polling. Fails when no model is selected or its context window is unknown.
+- `{ id?, type: "get_usage_reports" }` → `data: { reports: UsageReport[] }`: the provider usage limits of every account, see [Usage reports](#usage-reports)
 - `{ id?, type: "get_forge_items", query?: string, state?: "open" | "all", limit?: number }` → `data: { forge: "github" | "gitlab", repo, items: { kind: "pr" | "mr" | "issue", number, title, state: "open" | "closed" | "merged", isDraft, author?, updatedAt, url }[] }`: issues and pull (or merge) requests of the session's repository, see [Forge items](#forge-items)
 - `{ id?, type: "get_session_lease", sessionIds: string[] }` → `data: { held: string[], unknown: string[] }`: which sessions a running omp (this process included) owns, probed without taking their ownership leases. Ids in neither list are free; `unknown` ids could not be probed. `omp session lease --json -- <id>...` answers the same without an RPC child (`--` keeps ids starting with `-` from parsing as options).
 - `{ id?, type: "get_local_files" }` → `data: { files: { name, url, size, mtimeMs }[] }`: the session's `local://` files, newest first, long outputs omp saved (`<N>.log`) included; empty when there are none. Symlinks are left out.
@@ -284,6 +285,32 @@ correlate it via `id`. Ordering across concurrent commands is not guaranteed
 - `{ id?, type: "get_last_assistant_text" }`
 - `{ id?, type: "set_session_name", name: string }`
 - `{ id?, type: "handoff", customInstructions?: string, local?: boolean }`
+
+#### Usage reports
+
+`get_usage_reports` returns the limits `/usage` shows, one report per account, and an empty list when no provider reports limits (for example with a plain API key):
+
+```json
+{
+	"provider": "anthropic",
+	"active": true,
+	"fetchedAt": 1798900000000,
+	"account": { "credentialId": 1, "email": "user@example.com", "plan": "Max 20x" },
+	"limits": [
+		{
+			"id": "anthropic:5h",
+			"label": "Claude 5 Hour",
+			"window": { "id": "5h", "label": "5 Hour", "durationMs": 18000000, "resetsAt": 1798910000000 },
+			"amount": { "used": 42, "limit": 100, "usedFraction": 0.42, "unit": "percent" },
+			"status": "ok"
+		}
+	]
+}
+```
+
+`active` marks the stored account this session last picked for the provider. It is `false` for every account until the session has picked one, which happens at its first request to that provider. If that account becomes unusable and an API key from the environment takes over, it can stay marked. A stored API key is never marked while the environment has a key for the provider. `account` names the account with what the provider reports: `credentialId`, `email`, `accountId`, `orgName` and `plan`. Keep it out of logs. A limit blocked by a longer one that is used up, such as five hours within a spent week, reads `exhausted` until the longer one resets.
+
+Reports come from omp's usage cache. With `usage.refreshInterval` set to `off`, each call asks the providers instead, so request the reports when you show them rather than polling. The command never spends a saved reset or asks to. It runs concurrently like `bash`, so the server keeps reading other commands while it waits for a provider. Accounts of one provider can be asked one after another, up to 10 seconds each, so allow more than the usual 30 seconds; the bundled clients wait 75.
 
 #### Forge items
 
@@ -1289,6 +1316,10 @@ Subagent forwarding defaults to `"off"`. `set_subagent_subscription` selects:
 until its session reports.
 
 `get_subagents` returns the registry snapshot sorted by subagent index and id.
+Each snapshot and `subagent_lifecycle` payload includes `createdAt` when known,
+in Unix milliseconds. Unlike `lastUpdate`, it stays the same across progress
+updates, follow-ups and restarts.
+
 `get_subagent_messages` selects a transcript by `subagentId` or a registered
 `sessionFile` (`subagentId` takes precedence); arbitrary file paths are rejected.
 `fromByte` supports incremental reads, defaults to zero, and is clamped to a
