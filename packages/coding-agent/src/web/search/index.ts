@@ -518,6 +518,7 @@ async function executeSearch(
 				model,
 				thinkingLevel: candidate.thinkingLevel,
 				modelRegistry,
+				settings: activeSettings,
 				explicit: candidate.explicit,
 				keylessAllowed,
 				sessionId,
