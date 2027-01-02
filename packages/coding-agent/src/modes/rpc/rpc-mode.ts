@@ -120,6 +120,7 @@ import { DEFAULT_MODEL_PICKER_LIMIT, RpcModelPicker } from "./rpc-model-picker";
 import { RpcDictationBridge, type RpcDictationControllerFactory } from "./rpc-dictation";
 import { RpcLiveBridge, type RpcLiveSessionFactory } from "./rpc-live";
 import { RpcOutputWriter, streamDeltaOf } from "./rpc-output";
+import { readRpcUsageReports } from "./rpc-usage";
 import {
 	RpcExtensionUserMessageTracker,
 	RpcPromptResults,
@@ -509,6 +510,7 @@ const BACKGROUND_COMMANDS: ReadonlySet<string> = new Set<RpcCommand["type"]>([
 	"bash",
 	"predict_word",
 	"get_forge_items",
+	"get_usage_reports",
 	"live_start",
 	"live_connect",
 	"btw_cancel",
@@ -530,7 +532,7 @@ const BACKGROUND_COMMANDS: ReadonlySet<string> = new Set<RpcCommand["type"]>([
  * while a shell command runs, or `abort` (and `steer`/`follow_up`/`get_state`)
  * while a `prompt` or `steer_subagent` is still admitting. `predict_word` is
  * backgrounded too, so a cold prediction engine never stalls the command queue
- * behind a keystroke, and `get_forge_items` because it waits for the network. `live_start`, `live_connect` and `dictation_start` respond only once
+ * behind a keystroke, and `get_forge_items` and `get_usage_reports` because they wait for the network. `live_start`, `live_connect` and `dictation_start` respond only once
  * connected or recording, so they are backgrounded and their stop commands can cancel them.
  * `handoff` leaves the queue free for steering and `abort` while its compaction is preparing.
  * `resume` and `abort_and_deliver_queue` wait behind earlier user input, so they run in the background like `prompt`.
@@ -623,6 +625,12 @@ export class RpcUserInputGate {
 	#sequence = 0;
 	#validFrom = 0;
 	#acceptedAt = new WeakMap<object, number>();
+	#pending = 0;
+
+	/** Whether user input was enqueued whose work has not settled: the session may not have admitted it yet. */
+	get pending(): boolean {
+		return this.#pending > 0;
+	}
 
 	/** Call from {@link RpcInputDispatcher.dispatch} before the handler is queued. */
 	accept(command: RpcCommand): void {
@@ -654,11 +662,12 @@ export class RpcUserInputGate {
 
 	/** Run user-input work in accept order. The tail releases when `work` settles, not when a model turn ends. */
 	enqueue<T>(work: () => Promise<T>): Promise<T> {
+		this.#pending++;
 		const run = this.#tail.then(work, work);
-		this.#tail = run.then(
-			() => {},
-			() => {},
-		);
+		const settled = () => {
+			this.#pending--;
+		};
+		this.#tail = run.then(settled, settled);
 		return run;
 	}
 }
@@ -2246,8 +2255,10 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 	inputRead.then(rejectStartupDialogs, rejectStartupDialogs);
 
 	// Set up extensions with RPC-based UI context
+	const inputGate = new RpcUserInputGate();
 	await initializeExtensions(session, {
 		mode: "rpc",
+		hasPendingWork: () => inputGate.pending || goalController.continuationPending || loopController.iterationPending,
 		// Extension-initiated session changes get the same goal quiesce/reattach as the commands below.
 		wrapSessionChange: <T extends { cancelled: boolean }>(
 			change: () => Promise<T>,
@@ -2384,8 +2395,6 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 		void emitAvailableCommandsUpdate();
 	});
 	await emitAvailableCommandsUpdate();
-
-	const inputGate = new RpcUserInputGate();
 	// A pre-clear hook or queued admission can finish *during* reset (e.g. while session_clear
 	// extensions run). Wait for its outcome before admitting that frame or discarding it.
 	let clearingContext: Promise<void> | undefined;
@@ -3412,6 +3421,9 @@ export async function runRpcMode(session: AgentSession, options: RpcModeOptions 
 				}
 				return success(id, "get_context_breakdown", breakdown);
 			}
+
+			case "get_usage_reports":
+				return success(id, "get_usage_reports", { reports: await readRpcUsageReports(session) });
 
 			case "get_forge_items": {
 				const { query, state = "open", limit = 50 } = command;
