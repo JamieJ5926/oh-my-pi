@@ -3716,6 +3716,179 @@ func (v *SessionStats) decodeFrom(raw map[string]json.RawMessage) error {
 	return nil
 }
 
+type UsageStatus string
+
+const (
+	UsageStatusOk        UsageStatus = "ok"
+	UsageStatusWarning   UsageStatus = "warning"
+	UsageStatusExhausted UsageStatus = "exhausted"
+	UsageStatusUnknown   UsageStatus = "unknown"
+)
+
+func (v *UsageStatus) UnmarshalJSON(data []byte) error {
+	s, err := decodeString(data, "UsageStatus")
+	if err != nil {
+		return err
+	}
+	switch value := UsageStatus(s); value {
+	case UsageStatusOk, UsageStatusWarning, UsageStatusExhausted, UsageStatusUnknown:
+		*v = value
+		return nil
+	}
+	return unknownValue("UsageStatus", s)
+}
+
+// Time window of a usage limit.
+type UsageWindow struct {
+	// Stable identifier, such as `5h` or `7d`.
+	ID string `json:"id"`
+	// Display name, such as `5 Hour`.
+	Label      string   `json:"label"`
+	DurationMs *float64 `json:"durationMs,omitempty"`
+	// Reset time in epoch milliseconds.
+	ResetsAt *float64 `json:"resetsAt,omitempty"`
+	// Verb for the reset countdown; default `resets`.
+	ResetLabel *string `json:"resetLabel,omitempty"`
+}
+
+func (v *UsageWindow) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "UsageWindow", v.decodeFrom)
+}
+
+func (v *UsageWindow) decodeFrom(raw map[string]json.RawMessage) error {
+	var out UsageWindow
+	d := fieldDecoder{raw: raw, owner: "UsageWindow"}
+	d.required("id", &out.ID)
+	d.required("label", &out.Label)
+	d.optional("durationMs", &out.DurationMs)
+	d.optional("resetsAt", &out.ResetsAt)
+	d.optional("resetLabel", &out.ResetLabel)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+// How much of a limit is used; providers fill in what they report.
+type UsageAmount struct {
+	// Unit of the absolute amounts, such as `percent`, `tokens` or `usd`.
+	Unit      string   `json:"unit"`
+	Used      *float64 `json:"used,omitempty"`
+	Limit     *float64 `json:"limit,omitempty"`
+	Remaining *float64 `json:"remaining,omitempty"`
+	// 0 to 1; above 1 is overage.
+	UsedFraction      *float64 `json:"usedFraction,omitempty"`
+	RemainingFraction *float64 `json:"remainingFraction,omitempty"`
+}
+
+func (v *UsageAmount) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "UsageAmount", v.decodeFrom)
+}
+
+func (v *UsageAmount) decodeFrom(raw map[string]json.RawMessage) error {
+	var out UsageAmount
+	d := fieldDecoder{raw: raw, owner: "UsageAmount"}
+	d.required("unit", &out.Unit)
+	d.optional("used", &out.Used)
+	d.optional("limit", &out.Limit)
+	d.optional("remaining", &out.Remaining)
+	d.optional("usedFraction", &out.UsedFraction)
+	d.optional("remainingFraction", &out.RemainingFraction)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+// One limit of an account, for a single window or quota.
+type UsageLimit struct {
+	ID     string       `json:"id"`
+	Label  string       `json:"label"`
+	Amount UsageAmount  `json:"amount"`
+	Window *UsageWindow `json:"window,omitempty"`
+	Status *UsageStatus `json:"status,omitempty"`
+}
+
+func (v *UsageLimit) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "UsageLimit", v.decodeFrom)
+}
+
+func (v *UsageLimit) decodeFrom(raw map[string]json.RawMessage) error {
+	var out UsageLimit
+	d := fieldDecoder{raw: raw, owner: "UsageLimit"}
+	d.required("id", &out.ID)
+	d.required("label", &out.Label)
+	d.required("amount", &out.Amount)
+	d.optional("window", &out.Window)
+	d.optional("status", &out.Status)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+// What names an account; providers fill in what they report.
+type UsageAccount struct {
+	// Id of the stored credential; tells apart accounts that report nothing else.
+	CredentialID *int64  `json:"credentialId,omitempty"`
+	Email        *string `json:"email,omitempty"`
+	AccountID    *string `json:"accountId,omitempty"`
+	OrgName      *string `json:"orgName,omitempty"`
+	Plan         *string `json:"plan,omitempty"`
+}
+
+func (v *UsageAccount) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "UsageAccount", v.decodeFrom)
+}
+
+func (v *UsageAccount) decodeFrom(raw map[string]json.RawMessage) error {
+	var out UsageAccount
+	d := fieldDecoder{raw: raw, owner: "UsageAccount"}
+	d.optional("credentialId", &out.CredentialID)
+	d.optional("email", &out.Email)
+	d.optional("accountId", &out.AccountID)
+	d.optional("orgName", &out.OrgName)
+	d.optional("plan", &out.Plan)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
+// Usage limits of one account.
+type UsageReport struct {
+	Provider string `json:"provider"`
+	// Whether this is the stored account the session last picked for the provider; false for every account until it has picked one.
+	Active bool `json:"active"`
+	// Epoch milliseconds.
+	FetchedAt float64      `json:"fetchedAt"`
+	Account   UsageAccount `json:"account"`
+	Limits    []UsageLimit `json:"limits"`
+}
+
+func (v *UsageReport) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "UsageReport", v.decodeFrom)
+}
+
+func (v *UsageReport) decodeFrom(raw map[string]json.RawMessage) error {
+	var out UsageReport
+	d := fieldDecoder{raw: raw, owner: "UsageReport"}
+	d.required("provider", &out.Provider)
+	d.required("active", &out.Active)
+	d.required("fetchedAt", &out.FetchedAt)
+	d.required("account", &out.Account)
+	d.required("limits", &out.Limits)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type ForgeItemFilter string
 
 const (
@@ -4138,6 +4311,8 @@ type SubagentSnapshot struct {
 	// Latest positions from the subagent's progress frames; absent until its session reports.
 	CompactionBoundaries *CompactionBoundaries `json:"compactionBoundaries,omitempty"`
 	ParentToolCallID     *string               `json:"parentToolCallId,omitempty"`
+	// Original agent creation time in Unix milliseconds, shared by all turns.
+	CreatedAt *int64 `json:"createdAt,omitempty"`
 }
 
 func (v *SubagentSnapshot) UnmarshalJSON(data []byte) error {
@@ -4160,6 +4335,7 @@ func (v *SubagentSnapshot) decodeFrom(raw map[string]json.RawMessage) error {
 	d.optional("progress", &out.Progress)
 	d.optional("compactionBoundaries", &out.CompactionBoundaries)
 	d.optional("parentToolCallId", &out.ParentToolCallID)
+	d.optional("createdAt", &out.CreatedAt)
 	if d.err != nil {
 		return d.err
 	}
@@ -6053,6 +6229,8 @@ type SubagentLifecyclePayload struct {
 	ParentToolCallID *string                 `json:"parentToolCallId,omitempty"`
 	// The subagent runs as a detached background job.
 	Detached *bool `json:"detached,omitempty"`
+	// Original agent creation time in Unix milliseconds, shared by all turns.
+	CreatedAt *int64 `json:"createdAt,omitempty"`
 }
 
 func (v *SubagentLifecyclePayload) UnmarshalJSON(data []byte) error {
@@ -6071,6 +6249,7 @@ func (v *SubagentLifecyclePayload) decodeFrom(raw map[string]json.RawMessage) er
 	d.optional("sessionFile", &out.SessionFile)
 	d.optional("parentToolCallId", &out.ParentToolCallID)
 	d.optional("detached", &out.Detached)
+	d.optional("createdAt", &out.CreatedAt)
 	if d.err != nil {
 		return d.err
 	}
@@ -8892,6 +9071,25 @@ func (v *SetSleepPreventionResult) decodeFrom(raw map[string]json.RawMessage) er
 	return nil
 }
 
+type GetUsageReportsResult struct {
+	Reports []UsageReport `json:"reports"`
+}
+
+func (v *GetUsageReportsResult) UnmarshalJSON(data []byte) error {
+	return decodeWith(data, "GetUsageReportsResult", v.decodeFrom)
+}
+
+func (v *GetUsageReportsResult) decodeFrom(raw map[string]json.RawMessage) error {
+	var out GetUsageReportsResult
+	d := fieldDecoder{raw: raw, owner: "GetUsageReportsResult"}
+	d.required("reports", &out.Reports)
+	if d.err != nil {
+		return d.err
+	}
+	*v = out
+	return nil
+}
+
 type GetSessionLeaseResult struct {
 	Held    []string `json:"held"`
 	Unknown []string `json:"unknown"`
@@ -9784,6 +9982,13 @@ func (c Commands) GetContextBreakdown(ctx context.Context) (ContextCategoryBreak
 	var out ContextCategoryBreakdown
 	err := c.call(ctx, "get_context_breakdown", nil, 0, &out)
 	return out, err
+}
+
+// GetUsageReports sends "get_usage_reports": Provider usage limits of every account, as `/usage` shows them; empty when no provider reports any. Answers from omp's usage cache while `usage.refreshInterval` polls, and asks the providers each time when it is `off`, so request it when it is shown. Runs in the background and never spends a saved reset.
+func (c Commands) GetUsageReports(ctx context.Context) ([]UsageReport, error) {
+	var out GetUsageReportsResult
+	err := c.call(ctx, "get_usage_reports", nil, 75*time.Second, &out)
+	return out.Reports, err
 }
 
 // GetForgeItemsCommand holds the parameters of "get_forge_items".

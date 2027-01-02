@@ -71,6 +71,7 @@ export const frameDefs = {
 		"parentToolCallId?": "string",
 		index: "number.integer",
 		"detached?": doc("boolean", "The subagent runs as a detached background job."),
+		"createdAt?": doc("number.integer", "Original agent creation time in Unix milliseconds, shared by all turns."),
 	},
 	SubagentProgressPayload: {
 		index: "number.integer",

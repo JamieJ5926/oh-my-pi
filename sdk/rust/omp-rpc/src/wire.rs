@@ -3832,6 +3832,106 @@ pub struct SessionStats {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum UsageStatus {
+	#[serde(rename = "ok")]
+	Ok,
+	#[serde(rename = "warning")]
+	Warning,
+	#[serde(rename = "exhausted")]
+	Exhausted,
+	#[serde(rename = "unknown")]
+	Unknown,
+}
+
+impl UsageStatus {
+	/// Wire value.
+	pub fn as_str(self) -> &'static str {
+		match self {
+			Self::Ok => "ok",
+			Self::Warning => "warning",
+			Self::Exhausted => "exhausted",
+			Self::Unknown => "unknown",
+		}
+	}
+}
+
+/// Time window of a usage limit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageWindow {
+	/// Stable identifier, such as `5h` or `7d`.
+	pub id: String,
+	/// Display name, such as `5 Hour`.
+	pub label: String,
+	#[serde(rename = "durationMs", default, skip_serializing_if = "Option::is_none")]
+	pub duration_ms: Option<f64>,
+	/// Reset time in epoch milliseconds.
+	#[serde(rename = "resetsAt", default, skip_serializing_if = "Option::is_none")]
+	pub resets_at: Option<f64>,
+	/// Verb for the reset countdown; default `resets`.
+	#[serde(rename = "resetLabel", default, skip_serializing_if = "Option::is_none")]
+	pub reset_label: Option<String>,
+}
+
+/// How much of a limit is used; providers fill in what they report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageAmount {
+	/// Unit of the absolute amounts, such as `percent`, `tokens` or `usd`.
+	pub unit: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub used: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub limit: Option<f64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub remaining: Option<f64>,
+	/// 0 to 1; above 1 is overage.
+	#[serde(rename = "usedFraction", default, skip_serializing_if = "Option::is_none")]
+	pub used_fraction: Option<f64>,
+	#[serde(rename = "remainingFraction", default, skip_serializing_if = "Option::is_none")]
+	pub remaining_fraction: Option<f64>,
+}
+
+/// One limit of an account, for a single window or quota.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageLimit {
+	pub id: String,
+	pub label: String,
+	pub amount: UsageAmount,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub window: Option<UsageWindow>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub status: Option<UsageStatus>,
+}
+
+/// What names an account; providers fill in what they report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageAccount {
+	/// Id of the stored credential; tells apart accounts that report nothing else.
+	#[serde(rename = "credentialId", default, skip_serializing_if = "Option::is_none")]
+	pub credential_id: Option<i64>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub email: Option<String>,
+	#[serde(rename = "accountId", default, skip_serializing_if = "Option::is_none")]
+	pub account_id: Option<String>,
+	#[serde(rename = "orgName", default, skip_serializing_if = "Option::is_none")]
+	pub org_name: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub plan: Option<String>,
+}
+
+/// Usage limits of one account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageReport {
+	pub provider: String,
+	/// Whether this is the stored account the session last picked for the provider; false for every account until it has picked one.
+	pub active: bool,
+	/// Epoch milliseconds.
+	#[serde(rename = "fetchedAt")]
+	pub fetched_at: f64,
+	pub account: UsageAccount,
+	pub limits: Vec<UsageLimit>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ForgeItemFilter {
 	#[serde(rename = "open")]
 	Open,
@@ -4109,6 +4209,9 @@ pub struct SubagentSnapshot {
 	pub compaction_boundaries: Option<CompactionBoundaries>,
 	#[serde(rename = "parentToolCallId", default, skip_serializing_if = "Option::is_none")]
 	pub parent_tool_call_id: Option<String>,
+	/// Original agent creation time in Unix milliseconds, shared by all turns.
+	#[serde(rename = "createdAt", default, skip_serializing_if = "Option::is_none")]
+	pub created_at: Option<i64>,
 }
 
 /// Incremental subagent transcript read.
@@ -4984,6 +5087,9 @@ pub struct SubagentLifecyclePayload {
 	/// The subagent runs as a detached background job.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub detached: Option<bool>,
+	/// Original agent creation time in Unix milliseconds, shared by all turns.
+	#[serde(rename = "createdAt", default, skip_serializing_if = "Option::is_none")]
+	pub created_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6420,6 +6526,11 @@ pub struct BashParams {
 	pub command: String,
 	#[serde(rename = "excludeFromContext", default, skip_serializing_if = "Option::is_none")]
 	pub exclude_from_context: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetUsageReportsResult {
+	pub reports: Vec<UsageReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -8167,6 +8278,20 @@ impl Command for GetContextBreakdownCommand {
 
 	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
 		serde_json::from_value::<ContextCategoryBreakdown>(data.unwrap_or_else(|| Value::Object(Map::new())))
+	}
+}
+
+/// Provider usage limits of every account, as `/usage` shows them; empty when no provider reports any. Answers from omp's usage cache while `usage.refreshInterval` polls, and asks the providers each time when it is `off`, so request it when it is shown. Runs in the background and never spends a saved reset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct GetUsageReportsCommand {}
+
+impl Command for GetUsageReportsCommand {
+	const NAME: &'static str = "get_usage_reports";
+	const TIMEOUT_MS: Option<u64> = Some(75000);
+	type Output = Vec<UsageReport>;
+
+	fn decode(data: Option<Value>) -> Result<Self::Output, serde_json::Error> {
+		serde_json::from_value::<GetUsageReportsResult>(data.unwrap_or_else(|| Value::Object(Map::new()))).map(|result| result.reports)
 	}
 }
 
