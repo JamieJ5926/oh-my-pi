@@ -70,6 +70,7 @@ import type {
 	TranscriptEvent,
 } from "../extensibility/extensions";
 import type {
+	CanStartTurnOptions,
 	CompactOptions,
 	ExtensionLiveSession,
 	ExtensionLiveStartOptions,
@@ -7259,6 +7260,23 @@ export class InteractiveMode implements InteractiveModeContext {
 	/** Whether a dialog holds the composer's place ({@link showEditorAreaDialog}). */
 	editorAreaDialogOpen(): boolean {
 		return this.#editorAreaDialog !== undefined;
+	}
+
+	canStartTurn(options?: CanStartTurnOptions): boolean {
+		const activity = this.#idleMaintenanceActivity;
+		if (this.collabGuest || !activity.ready || activity.scheduledTurn?.(this.session)) return false;
+		// Enter has cleared the composer, but the session has not admitted the prompt yet.
+		if (this.hasPendingSubmission() || this.#inputController.hasSubmissionDispatch) return false;
+		const ignored = options?.ignore;
+		if (!ignored?.includes("draft") && untrack(() => this.#composerHasDraft())) return false;
+		if (!ignored?.includes("shell") && this.#inputController.hasShellDispatch) return false;
+		if (
+			!ignored?.includes("dialog") &&
+			(untrack(this.shell.overlays.open) || this.editorAreaDialogOpen() || this.#pendingPlanReview !== undefined)
+		) {
+			return false;
+		}
+		return this.session.canStartTurn(options);
 	}
 
 	/** Show `factory` in the composer's place, as the shell's home focus while open (#3349). */
