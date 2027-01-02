@@ -224,6 +224,8 @@ export interface AgentSessionHandle {
 export interface AgentViewSessionManager extends AgentSessionManagerHandle {
 	/** Display name of the session. */
 	getSessionName(): string | undefined;
+	/** Subscribe to failures writing the session file; a failure latched before the call is replayed. Returns the unsubscribe. */
+	onPersistenceError(cb: (error: Error) => void): () => void;
 	/** Every entry of the session file. */
 	getEntries(): SessionEntry[];
 	/** Entries from the root to `fromId` (default: the current leaf). */

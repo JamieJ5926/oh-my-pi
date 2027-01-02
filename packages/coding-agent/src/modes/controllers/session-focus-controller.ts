@@ -11,6 +11,7 @@ import {
 import { type AgentViewSession, hasOpenRun, isAgentViewSession } from "../../session/agent-session-handle";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import { sameMessageContent, sessionMessagePersistenceKey } from "../../session/turn-persistence";
+import { formatPersistenceFailure } from "../persistence-failure";
 import type { InteractiveModeContext } from "../types";
 
 /** Whether a rebuild's own reads of the session already show `event`, the `arrival`-th it emitted. */
@@ -49,6 +50,8 @@ export class SessionFocusController {
 	/** Session currently attached while focused; undefined when unfocused. */
 	#attachedSession: AgentViewSession | undefined;
 	#focusAttachment: Promise<void> | undefined;
+	/** Write-failure warning for the attached helper's own session file; undefined on the main view. */
+	#persistenceUnsubscribe: (() => void) | undefined;
 	#registryUnsubscribe: (() => void) | undefined;
 	#attachGeneration = 0;
 	/** Monotonic focus-request id: a request that resolves after a newer one drops instead of clobbering the view. */
@@ -235,6 +238,14 @@ export class SessionFocusController {
 	/** Retarget core, both directions: swap subscription, transcript, and status line onto `target`. */
 	async #attach(target: AgentViewSession): Promise<void> {
 		const generation = ++this.#attachGeneration;
+		// A helper writes its own session file, which the main view never sees: its failed writes reach this view only.
+		this.#persistenceUnsubscribe?.();
+		this.#persistenceUnsubscribe =
+			target === this.ctx.session
+				? undefined
+				: target.sessionManager.onPersistenceError(error =>
+						this.ctx.showWarning(formatPersistenceFailure(error.message)),
+					);
 		this.ctx.hud.status.background.inView.set(target === this.ctx.session);
 		this.ctx.hud.jobs.inView.set(target === this.ctx.session);
 		this.ctx.hud.tangents.viewed.set(target === this.ctx.session ? undefined : this.#focusedAgentId);

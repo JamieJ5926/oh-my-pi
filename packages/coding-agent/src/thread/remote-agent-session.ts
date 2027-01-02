@@ -399,6 +399,8 @@ export class RemoteAgentSession implements AgentViewSession {
 			getUsageStatistics: () => this.#state.usageStatistics,
 			getForkBaseline: () => this.#state.forkBaseline,
 			getSessionName: () => this.#view.sessionName,
+			// A worker-homed helper's write failures stay on its worker: no channel carries them to this mirror yet.
+			onPersistenceError: () => () => {},
 			getEntries: () => [...this.#entries],
 			getBranch: fromId => this.#entryIndex.pathTo(fromId),
 			getLeafId: () => this.#entryIndex.leafId(),
