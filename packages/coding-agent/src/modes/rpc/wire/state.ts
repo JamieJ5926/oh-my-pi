@@ -476,6 +476,64 @@ export const stateDefs = {
 		"editRejections?": doc("Record<string, number>", "Failed edits by the engine's `errorKind`."),
 		"contextUsage?": "ContextUsage",
 	},
+	UsageStatus: "'ok' | 'warning' | 'exhausted' | 'unknown'",
+	UsageWindow: doc(
+		{
+			id: doc("string", "Stable identifier, such as `5h` or `7d`."),
+			label: doc("string", "Display name, such as `5 Hour`."),
+			"durationMs?": "number",
+			"resetsAt?": doc("number", "Reset time in epoch milliseconds."),
+			"resetLabel?": doc("string", "Verb for the reset countdown; default `resets`."),
+		},
+		"Time window of a usage limit.",
+	),
+	UsageAmount: doc(
+		{
+			"used?": "number",
+			"limit?": "number",
+			"remaining?": "number",
+			"usedFraction?": doc("number", "0 to 1; above 1 is overage."),
+			"remainingFraction?": "number",
+			unit: doc("string", "Unit of the absolute amounts, such as `percent`, `tokens` or `usd`."),
+		},
+		"How much of a limit is used; providers fill in what they report.",
+	),
+	UsageLimit: doc(
+		{
+			id: "string",
+			label: "string",
+			"window?": "UsageWindow",
+			amount: "UsageAmount",
+			"status?": "UsageStatus",
+		},
+		"One limit of an account, for a single window or quota.",
+	),
+	UsageAccount: doc(
+		{
+			"credentialId?": doc(
+				"number.integer",
+				"Id of the stored credential; tells apart accounts that report nothing else.",
+			),
+			"email?": "string",
+			"accountId?": "string",
+			"orgName?": "string",
+			"plan?": "string",
+		},
+		"What names an account; providers fill in what they report.",
+	),
+	UsageReport: doc(
+		{
+			provider: "string",
+			active: doc(
+				"boolean",
+				"Whether this is the stored account the session last picked for the provider; false for every account until it has picked one.",
+			),
+			fetchedAt: doc("number", "Epoch milliseconds."),
+			account: "UsageAccount",
+			limits: "UsageLimit[]",
+		},
+		"Usage limits of one account.",
+	),
 	ForgeItemFilter: "'open' | 'all'",
 	ForgeItemKind: doc("'pr' | 'mr' | 'issue'", "`pr` on GitHub, `mr` on GitLab, `issue` on both."),
 	ForgeItemState: "'open' | 'closed' | 'merged'",
@@ -575,6 +633,7 @@ export const stateDefs = {
 			"Latest positions from the subagent's progress frames; absent until its session reports.",
 		),
 		"parentToolCallId?": "string",
+		"createdAt?": doc("number.integer", "Original agent creation time in Unix milliseconds, shared by all turns."),
 	},
 	SubagentMessages: doc(
 		{
