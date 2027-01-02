@@ -650,6 +650,17 @@
 				"clientOmit": []
 			},
 			{
+				"name": "get_usage_reports",
+				"doc": "Provider usage limits of every account, as `/usage` shows them; empty when no provider reports any. Answers from omp's usage cache while `usage.refreshInterval` polls, and asks the providers each time when it is `off`, so request it when it is shown. Runs in the background and never spends a saved reset.",
+				"params": null,
+				"result": "GetUsageReportsResult",
+				"nullable": false,
+				"unwrap": "reports",
+				"timeoutMs": 75000,
+				"completion": null,
+				"clientOmit": []
+			},
+			{
 				"name": "get_forge_items",
 				"doc": "Issues and pull (or merge) requests of the session's repository, listed live through `gh` or `glab`. Fails with code `no_repository`, `cli_missing` or `signed_out` when there is nothing to list from. Runs in the background and records nothing in the session.",
 				"params": "GetForgeItemsParams",
@@ -3918,6 +3929,154 @@
 				"cost"
 			]
 		},
+		"UsageStatus": {
+			"enum": [
+				"ok",
+				"warning",
+				"exhausted",
+				"unknown"
+			],
+			"type": "string"
+		},
+		"UsageWindow": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"description": "Stable identifier, such as `5h` or `7d`."
+				},
+				"label": {
+					"type": "string",
+					"description": "Display name, such as `5 Hour`."
+				},
+				"durationMs": {
+					"type": "number"
+				},
+				"resetsAt": {
+					"type": "number",
+					"description": "Reset time in epoch milliseconds."
+				},
+				"resetLabel": {
+					"type": "string",
+					"description": "Verb for the reset countdown; default `resets`."
+				}
+			},
+			"required": [
+				"id",
+				"label"
+			],
+			"description": "Time window of a usage limit."
+		},
+		"UsageAmount": {
+			"type": "object",
+			"properties": {
+				"unit": {
+					"type": "string",
+					"description": "Unit of the absolute amounts, such as `percent`, `tokens` or `usd`."
+				},
+				"used": {
+					"type": "number"
+				},
+				"limit": {
+					"type": "number"
+				},
+				"remaining": {
+					"type": "number"
+				},
+				"usedFraction": {
+					"type": "number",
+					"description": "0 to 1; above 1 is overage."
+				},
+				"remainingFraction": {
+					"type": "number"
+				}
+			},
+			"required": [
+				"unit"
+			],
+			"description": "How much of a limit is used; providers fill in what they report."
+		},
+		"UsageLimit": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string"
+				},
+				"label": {
+					"type": "string"
+				},
+				"amount": {
+					"$ref": "#/$defs/UsageAmount"
+				},
+				"window": {
+					"$ref": "#/$defs/UsageWindow"
+				},
+				"status": {
+					"$ref": "#/$defs/UsageStatus"
+				}
+			},
+			"required": [
+				"id",
+				"label",
+				"amount"
+			],
+			"description": "One limit of an account, for a single window or quota."
+		},
+		"UsageAccount": {
+			"type": "object",
+			"properties": {
+				"credentialId": {
+					"type": "integer",
+					"description": "Id of the stored credential; tells apart accounts that report nothing else."
+				},
+				"email": {
+					"type": "string"
+				},
+				"accountId": {
+					"type": "string"
+				},
+				"orgName": {
+					"type": "string"
+				},
+				"plan": {
+					"type": "string"
+				}
+			},
+			"description": "What names an account; providers fill in what they report."
+		},
+		"UsageReport": {
+			"type": "object",
+			"properties": {
+				"provider": {
+					"type": "string"
+				},
+				"active": {
+					"type": "boolean",
+					"description": "Whether this is the stored account the session last picked for the provider; false for every account until it has picked one."
+				},
+				"fetchedAt": {
+					"type": "number",
+					"description": "Epoch milliseconds."
+				},
+				"account": {
+					"$ref": "#/$defs/UsageAccount"
+				},
+				"limits": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageLimit"
+					}
+				}
+			},
+			"required": [
+				"provider",
+				"active",
+				"fetchedAt",
+				"account",
+				"limits"
+			],
+			"description": "Usage limits of one account."
+		},
 		"ForgeItemFilter": {
 			"enum": [
 				"open",
@@ -4312,6 +4471,10 @@
 				},
 				"parentToolCallId": {
 					"type": "string"
+				},
+				"createdAt": {
+					"type": "integer",
+					"description": "Original agent creation time in Unix milliseconds, shared by all turns."
 				}
 			},
 			"required": [
@@ -5751,6 +5914,10 @@
 				"detached": {
 					"type": "boolean",
 					"description": "The subagent runs as a detached background job."
+				},
+				"createdAt": {
+					"type": "integer",
+					"description": "Original agent creation time in Unix milliseconds, shared by all turns."
 				}
 			},
 			"required": [
@@ -8129,6 +8296,20 @@
 			},
 			"required": [
 				"command"
+			]
+		},
+		"GetUsageReportsResult": {
+			"type": "object",
+			"properties": {
+				"reports": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/UsageReport"
+					}
+				}
+			},
+			"required": [
+				"reports"
 			]
 		},
 		"GetForgeItemsParams": {
