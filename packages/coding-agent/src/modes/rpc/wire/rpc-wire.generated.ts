@@ -877,6 +877,63 @@ export interface SessionStats {
 	contextUsage?: ContextUsage;
 }
 
+export type UsageStatus = "ok" | "warning" | "exhausted" | "unknown";
+
+/** Time window of a usage limit. */
+export interface UsageWindow {
+	/** Stable identifier, such as `5h` or `7d`. */
+	id: string;
+	/** Display name, such as `5 Hour`. */
+	label: string;
+	durationMs?: number;
+	/** Reset time in epoch milliseconds. */
+	resetsAt?: number;
+	/** Verb for the reset countdown; default `resets`. */
+	resetLabel?: string;
+}
+
+/** How much of a limit is used; providers fill in what they report. */
+export interface UsageAmount {
+	/** Unit of the absolute amounts, such as `percent`, `tokens` or `usd`. */
+	unit: string;
+	used?: number;
+	limit?: number;
+	remaining?: number;
+	/** 0 to 1; above 1 is overage. */
+	usedFraction?: number;
+	remainingFraction?: number;
+}
+
+/** One limit of an account, for a single window or quota. */
+export interface UsageLimit {
+	id: string;
+	label: string;
+	amount: UsageAmount;
+	window?: UsageWindow;
+	status?: UsageStatus;
+}
+
+/** What names an account; providers fill in what they report. */
+export interface UsageAccount {
+	/** Id of the stored credential; tells apart accounts that report nothing else. */
+	credentialId?: number;
+	email?: string;
+	accountId?: string;
+	orgName?: string;
+	plan?: string;
+}
+
+/** Usage limits of one account. */
+export interface UsageReport {
+	provider: string;
+	/** Whether this is the stored account the session last picked for the provider; false for every account until it has picked one. */
+	active: boolean;
+	/** Epoch milliseconds. */
+	fetchedAt: number;
+	account: UsageAccount;
+	limits: UsageLimit[];
+}
+
 export type ForgeItemFilter = "open" | "all";
 
 /** `pr` on GitHub, `mr` on GitLab, `issue` on both. */
@@ -1002,6 +1059,8 @@ export interface SubagentSnapshot {
 	/** Latest positions from the subagent's progress frames; absent until its session reports. */
 	compactionBoundaries?: CompactionBoundaries | null;
 	parentToolCallId?: string;
+	/** Original agent creation time in Unix milliseconds, shared by all turns. */
+	createdAt?: number;
 }
 
 /** Incremental subagent transcript read. */
@@ -1441,6 +1500,8 @@ export interface SubagentLifecyclePayload {
 	parentToolCallId?: string;
 	/** The subagent runs as a detached background job. */
 	detached?: boolean;
+	/** Original agent creation time in Unix milliseconds, shared by all turns. */
+	createdAt?: number;
 }
 
 export interface SubagentProgressPayload {
@@ -2194,6 +2255,10 @@ export interface BashParams {
 	excludeFromContext?: boolean;
 }
 
+export interface GetUsageReportsResult {
+	reports: UsageReport[];
+}
+
 export interface GetForgeItemsParams {
 	/** Search text in the forge's own syntax; blank lists without searching. */
 	query?: string;
@@ -2416,6 +2481,7 @@ export interface RpcWireCommands {
 	abort_bash: { params: undefined; result: undefined };
 	get_session_stats: { params: undefined; result: SessionStats };
 	get_context_breakdown: { params: undefined; result: ContextCategoryBreakdown };
+	get_usage_reports: { params: undefined; result: GetUsageReportsResult };
 	get_forge_items: { params: GetForgeItemsParams; result: ForgeItemList };
 	get_session_lease: { params: GetSessionLeaseParams; result: GetSessionLeaseResult };
 	get_local_files: { params: undefined; result: GetLocalFilesResult };
